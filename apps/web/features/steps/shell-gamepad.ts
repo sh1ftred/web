@@ -214,6 +214,10 @@ Then('the masked pad has {string} pressed', (world: PadWorld, button: string) =>
   expect(pressedIn(scratch(world).masked)).toEqual([String(BUTTONS[button])]);
 });
 
+Then('the masked pad still reads as the pad at slot 0 in the standard mapping', (world: PadWorld) => {
+  expect(scratch(world).masked[0]).toMatchObject({ index: 0, id: 'Fake Pad (STANDARD GAMEPAD)', mapping: 'standard', connected: true, timestamp: 1, axes: [0, 0, 0, 0] });
+});
+
 function targetsFor(pad: PadScratch): PadCommandTargets {
   return {
     inShell: () => pad.inShell,

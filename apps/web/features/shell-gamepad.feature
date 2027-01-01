@@ -117,6 +117,11 @@ held together — gives the pad to the shell from an applet and back again (D-09
     When the shell masks its reserved controls
     Then the masked pad has "Select" pressed
 
+  Scenario: masking a reserved control keeps the pad the browser described
+    Given an applet snapshot with "Guide" pressed
+    When the shell masks its reserved controls
+    Then the masked pad still reads as the pad at slot 0 in the standard mapping
+
   Scenario Outline: each pad command is one act of the shell in shell mode
     Given the shell is in "shell" mode
     When the shell runs the pad command "<command>"

@@ -142,4 +142,63 @@ describe('masking the shell’s reserved controls', () => {
     expect(masked[1]).toBe(other);
     expect(pressedIn(masked)).toEqual([GUIDE]);
   });
+
+  it('hands back the pad unchanged while no reserved control is held', () => {
+    const resting = pad([A]);
+    expect(maskShellControls([resting])[0]).toBe(resting);
+  });
+
+  it('keeps every field of a browser Gamepad, whose fields are prototype getters', () => {
+    // A real Gamepad object carries nothing as an own property, so a spread would drop them all.
+    const buttons = Array.from({ length: 17 }, (_, index) => new HostButton(index === GUIDE || index === A));
+    const host = new HostPad(buttons);
+    const [slot] = maskShellControls([host as unknown as GamepadPadSample]);
+    expect(slot).toMatchObject({ index: 0, id: 'Host Pad', mapping: 'standard', connected: true, timestamp: 7, axes: [0.5, 0] });
+    expect(slot?.buttons[GUIDE]).toMatchObject({ value: 0, pressed: false, touched: false });
+    expect(slot?.buttons[A]).toBe(buttons[A]);
+  });
 });
+
+class HostButton {
+  constructor(private readonly down: boolean) {}
+
+  get pressed(): boolean {
+    return this.down;
+  }
+
+  get touched(): boolean {
+    return this.down;
+  }
+
+  get value(): number {
+    return this.down ? 1 : 0;
+  }
+}
+
+class HostPad {
+  constructor(readonly buttons: readonly HostButton[]) {}
+
+  get index(): number {
+    return 0;
+  }
+
+  get id(): string {
+    return 'Host Pad';
+  }
+
+  get mapping(): string {
+    return 'standard';
+  }
+
+  get connected(): boolean {
+    return true;
+  }
+
+  get timestamp(): number {
+    return 7;
+  }
+
+  get axes(): readonly number[] {
+    return [0.5, 0];
+  }
+}

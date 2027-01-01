@@ -178,10 +178,20 @@ export function maskShellControls(samples: readonly (GamepadPadSample | null)[])
   return samples.map((sample) => {
     if (sample === null || sample.mapping !== 'standard') return sample;
     const chord = isDown(sample, BUTTON.select) && isDown(sample, BUTTON.start);
-    const reserved = (index: number): boolean => index === BUTTON.guide || (chord && (index === BUTTON.select || index === BUTTON.start));
+    if (!isDown(sample, BUTTON.guide) && !chord) return sample;
+    // A browser's Gamepad is an interface object whose fields are prototype getters, so a
+    // spread copies nothing: every field is read out by name (D-093).
     return {
-      ...sample,
-      buttons: sample.buttons.map((button, index) => (button.pressed && reserved(index) ? { ...button, value: 0, pressed: false, touched: false } : button)),
+      index: sample.index,
+      id: sample.id,
+      mapping: sample.mapping,
+      connected: sample.connected,
+      timestamp: sample.timestamp,
+      axes: sample.axes,
+      buttons: sample.buttons.map((button, index) => {
+        const reserved = index === BUTTON.guide || (chord && (index === BUTTON.select || index === BUTTON.start));
+        return reserved ? { value: 0, pressed: false, touched: false } : button;
+      }),
     };
   });
 }
