@@ -211,7 +211,7 @@
   };
 
   function onKeydown(event: KeyboardEvent): void {
-    root?.removeAttribute('data-pad-input');
+    padInput = false;
     if (runShortcut(event)) event.preventDefault();
   }
 
@@ -277,8 +277,13 @@
     stepWindow: stepShellWindow,
   };
 
+  /** Whether the last input came from a pad, which shows the ring a keyboard would (D-093). */
+  let padInput = $state(false);
+  /** Shell navigation holds the pad: the desktop is edged in the accent so the mode is visible. */
+  const padShell = $derived(padInput && padMode() === 'shell');
+
   function runPad(command: ShellPadCommand): void {
-    root?.setAttribute('data-pad-input', '');
+    padInput = true;
     runPadCommand(command, padTargets);
   }
 
@@ -329,7 +334,7 @@
   }
 </script>
 
-<div class="shell-root" tabindex="-1" bind:this={root} onkeydown={onKeydown} onpointerdown={() => root?.removeAttribute('data-pad-input')} data-phase={phase}>
+<div class="shell-root" tabindex="-1" bind:this={root} onkeydown={onKeydown} onpointerdown={() => (padInput = false)} data-pad-input={padInput ? '' : undefined} data-pad-shell={padShell ? '' : undefined} data-phase={phase}>
   {#if phase === 'boot'}
     <p class="booting shell-muted" role="status">Starting the shell…</p>
   {:else if phase === 'failed'}
@@ -414,6 +419,17 @@
   .shell-root[data-pad-input] :global(:focus) {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+  }
+
+  /* The shell root holds focus as shell navigation starts, so the edge is the first sign it toggled. */
+  .shell-root[data-pad-input]:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  /* Shell navigation holds the pad: the whole desktop is edged in the accent. */
+  .shell-root[data-pad-shell] {
+    box-shadow: inset 0 0 0 2px var(--accent);
   }
 
   .booting {
