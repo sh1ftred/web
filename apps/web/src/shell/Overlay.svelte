@@ -6,18 +6,21 @@
     title: string;
     onclose: () => void;
     wide?: boolean;
+    active?: boolean;
+    closeDisabled?: boolean;
+    coverBar?: boolean;
     children: Snippet;
   }
 
-  const { title, onclose, wide = false, children }: Props = $props();
+  const { title, onclose, wide = false, active = true, closeDisabled = false, coverBar = false, children }: Props = $props();
   const headingId = `overlay-${Math.random().toString(36).slice(2, 8)}`;
 </script>
 
-<div class="backdrop" onpointerdown={(event) => event.target === event.currentTarget && onclose()}>
-  <section class="panel" class:wide role="dialog" aria-modal="true" aria-labelledby={headingId} {@attach trapFocus()}>
+<div class="backdrop" class:coverBar inert={!active} onpointerdown={(event) => !closeDisabled && event.target === event.currentTarget && onclose()}>
+  <section class="panel" class:wide role="dialog" aria-modal="true" aria-labelledby={headingId} {@attach active ? trapFocus() : undefined}>
     <header>
       <h2 id={headingId}>{title}</h2>
-      <button type="button" class="shell-button quiet" onclick={onclose} aria-label="Close {title}">Close</button>
+      <button type="button" class="shell-button quiet" onclick={onclose} disabled={closeDisabled} aria-label="Close {title}">Close</button>
     </header>
     <div class="body">
       {@render children()}
@@ -84,6 +87,11 @@
       padding: 0;
       place-items: stretch;
       overflow: hidden;
+    }
+
+    /* The status bar would otherwise intercept a full-screen review's Close button. */
+    .backdrop.coverBar {
+      z-index: 300;
     }
 
     .panel,

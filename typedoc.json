@@ -5,7 +5,11 @@
     "packages/guard",
     "packages/messaging",
     "packages/bridges",
-    "packages/core"
+    "packages/kernel",
+    "packages/modules",
+    "packages/preset",
+    "packages/core",
+    "packages/ui-model"
   ],
   "out": "docs/api",
   "name": "kernl API",

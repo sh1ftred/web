@@ -20,7 +20,7 @@ test('sign-in, including remote-signer pairing, names no protocol', async ({ pag
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.goto('/app/?preview=1');
   await expectClean(page, 'sign-in');
-  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await page.getByRole('button', { name: /^Remote signer/ }).click();
   const code = page.getByRole('textbox', { name: 'Pairing code from your signer app' });
   await expect(code).toBeVisible();
   await expectClean(page, 'remote signer');
@@ -42,15 +42,17 @@ test('sign-in, including remote-signer pairing, names no protocol', async ({ pag
 });
 
 test('every shell surface names no protocol', async ({ page }) => {
+  // Walk the inline bar and identity menu; the folded bar is checked separately.
+  await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/app/?preview=1');
   await page.getByRole('button', { name: 'Try the preview' }).click();
   await page.getByRole('button', { name: 'Open an applet' }).click();
   await expectClean(page, 'launcher');
   await page.getByRole('listitem').filter({ hasText: 'Pulse' }).getByRole('button', { name: 'Open' }).click();
   await expectClean(page, 'applet summary');
-  await page.getByRole('checkbox', { name: /network/ }).check();
+  await page.getByRole('checkbox', { name: /opening links/ }).check();
   await page.getByRole('button', { name: 'Run' }).click();
-  await page.frameLocator('iframe[data-window-id]').getByRole('heading', { name: 'Pulse' }).waitFor();
+  await expect(page.frameLocator('iframe[data-window-id]').locator('#granted')).toHaveText(/^Granted:/);
   await expectClean(page, 'desktop with applet');
 
   const applet = page.frameLocator('iframe[data-window-id]');
@@ -72,7 +74,7 @@ test('every shell surface names no protocol', async ({ page }) => {
   await expectClean(page, 'firewall panel');
   await page.keyboard.press('Escape');
   // Messages is an applet in its own frame, and every frame is read.
-  await page.getByRole('button', { name: /^Messages/ }).first().click();
+  await page.getByRole('button', { name: /^Messages, \d+ unread$/ }).click();
   const messages = page.frameLocator('iframe[data-window-id]').nth(1);
   await messages.getByRole('button', { name: 'Grace', exact: true }).click();
   await expectClean(page, 'messages, conversation');
@@ -112,6 +114,19 @@ test('every shell surface names no protocol', async ({ page }) => {
   await expectClean(page, 'settings after adding a relay');
 });
 
+test('the folded shell menu names no protocol', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/app/?preview=1');
+  await page.getByRole('button', { name: 'Try the preview' }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  const menu = page.getByRole('navigation', { name: 'Shell menu' });
+  await expect(menu).toBeVisible();
+  await expectClean(page, 'folded shell menu');
+  await menu.getByRole('button', { name: 'Downloads', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Downloads' })).toBeVisible();
+  await expectClean(page, 'downloads via the folded menu');
+});
+
 // Every wire name a domain can have. The launcher shows each one in plain words, and an unknown
 // one as "another capability", never by its raw name.
 const RAW_DOMAINS = new Set(['shell', 'inc', 'relay', 'outbox', 'identity', 'storage', 'cache', 'theme', 'config', 'resource', 'link', 'dm', 'notify', 'media', 'upload', 'intent', 'keys', 'fs', 'llm', 'cvm', 'count', 'lists', 'common']);
@@ -144,7 +159,7 @@ test('every consent the preview can ask for, and its exact record, names no prot
   await page.getByRole('checkbox', { name: /network/ }).check();
   await page.getByRole('button', { name: 'Run' }).click();
   const applet = page.frameLocator('iframe[data-window-id]');
-  await applet.getByRole('heading', { name: 'Pulse' }).waitFor();
+  await expect(applet.locator('#granted')).toHaveText(/^Granted:/);
   await applet.locator('details').evaluateAll((all) => all.forEach((d) => d.setAttribute('open', '')));
 
   const cases = [

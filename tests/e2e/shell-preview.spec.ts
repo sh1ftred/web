@@ -1,9 +1,10 @@
-import type { FrameLocator, Page } from '@playwright/test';
-import { expect, openSettings, test } from './fixtures';
+import type { FrameLocator, Locator, Page } from '@playwright/test';
+import { expect, openSettings, restoreMinimised, test } from './fixtures';
 
 const base = process.env.PLAYWRIGHT_BASE_URL ?? '';
 
 test('the preview shell signs in, runs a sample applet, shows the guard and opens messages', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${base}/app/?preview=1`);
   await page.getByRole('button', { name: 'Try the preview' }).click();
   await expect(page.getByRole('button', { name: 'Open an applet' })).toBeVisible();
@@ -27,16 +28,27 @@ test('the preview shell signs in, runs a sample applet, shows the guard and open
   await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
   expect(await frame.getAttribute('srcdoc')).toContain('<!doctype html>');
   expect(await frame.getAttribute('src')).toBeNull();
-  await expect(page.frameLocator('iframe[data-window-id]').getByRole('heading', { name: 'Notes' })).toBeVisible();
+  await expect(page.frameLocator('iframe[data-window-id]').locator('#granted')).toHaveText(/^Granted:/);
   await expect(page.locator('section.window')).toHaveAttribute('data-status', 'running');
+  const notes = page.getByRole('region', { name: 'Notes window' });
+
+  // Shell-owned panels take input focus away from the applet without unmounting it.
+  for (const name of ['Grants for Notes', 'Inspect Notes']) {
+    await page.getByRole('button', { name }).click();
+    await expect(page.getByRole('dialog', { name })).toBeVisible();
+    await expect(notes).not.toHaveClass(/\bfocused\b/);
+    await expect(frame).toBeVisible();
+    await page.keyboard.press('Escape');
+  }
 
   await page.getByRole('button', { name: /^Guard/ }).click();
-  await expect(page.getByTestId('mitigations').getByRole('listitem')).toHaveCount(12);
+  await expect(page.getByTestId('guard-limits').getByRole('listitem')).toHaveCount(5);
+  await expect(page.getByTestId('mitigations').getByRole('listitem')).toHaveCount(7);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   // Messages is an applet too: it opens in a second sealed frame beside the first (shell-messages.spec.ts walks it).
-  await page.getByRole('button', { name: /^Messages/ }).click();
+  await page.getByRole('button', { name: /^Messages, \d+ unread$/ }).click();
   await expect(page.locator('iframe[data-window-id]')).toHaveCount(2);
   await expect(page.frameLocator('iframe[data-window-id]').nth(1).getByRole('button', { name: 'Ada', exact: true })).toBeVisible();
 });
@@ -46,26 +58,38 @@ async function runPulse(page: Page): Promise<FrameLocator> {
   await page.getByRole('button', { name: 'Try the preview' }).click();
   await page.getByRole('button', { name: 'Open an applet' }).click();
   await page.getByRole('listitem').filter({ hasText: 'Pulse' }).getByRole('button', { name: 'Open' }).click();
-  await page.getByRole('checkbox', { name: /network/ }).check();
+  // Posting is required; opening links is optional and starts off, so the link tests switch it on.
+  await page.getByRole('checkbox', { name: /opening links/ }).check();
   await page.getByRole('button', { name: 'Run' }).click();
   const applet = page.frameLocator('iframe[data-window-id]');
-  await expect(applet.getByRole('heading', { name: 'Pulse' })).toBeVisible();
+  await expect(applet.locator('#granted')).toHaveText(/^Granted:/);
   return applet;
 }
 
-test('the preview asks only before destructive publishes, as the live shell does, and logs a flood', async ({ page }) => {
+test('the preview asks before every publish, offering a timed answer for a routine one, and logs a flood', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   const applet = await runPulse(page);
 
+  // A routine write is asked about too, and may be allowed for a while (D-092).
   await applet.getByRole('button', { name: 'Publish a note' }).click();
-  await expect(applet.locator('#log li').first()).toContainText('Publish a post: done');
-  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const routine = page.getByRole('dialog', { name: 'Publish a post' });
+  await expect(routine).toBeVisible();
+  await expect(routine.locator('#consent-lines')).toContainText('Hello from a sample applet.');
+  await expect(routine).toContainText('A timed answer also covers this applet’s other routine writes until it runs out.');
+  for (const name of ['Allow for 5 minutes', 'Allow for 10 minutes', 'Allow for 1 hour', 'Allow for 1 day']) {
+    await expect(routine.getByRole('button', { name, exact: true })).toBeVisible();
+  }
+  await routine.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(applet.locator('#log li').first()).toContainText('Note: done.');
 
+  // A replacing or erasing write is asked about every time, and its answer lasts for one write.
   await applet.getByRole('button', { name: 'Delete a note' }).click();
   const dialog = page.getByRole('dialog', { name: /^Delete/ });
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText('destructive')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /^Allow for / })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Deny' })).toBeFocused();
-  await dialog.getByRole('button', { name: 'Allow' }).click();
+  await dialog.getByRole('button', { name: 'Allow', exact: true }).click();
   await expect(applet.locator('#log li').first()).toContainText('done');
 
   await applet.getByRole('button', { name: 'Update your profile' }).click();
@@ -98,7 +122,7 @@ test('preview applets have no WebRTC constructors and carry the guard CSP', asyn
   expect(policy).toContain("require-trusted-types-for 'script'; trusted-types default");
   expect(srcdoc.indexOf('data-kehto-nip5d-injection')).toBeLessThan(srcdoc.indexOf('RTC'));
   expect(srcdoc.indexOf('RTC')).toBeLessThan(srcdoc.indexOf('data-kernl-insertion-lock'));
-  expect(srcdoc.indexOf('data-kernl-insertion-lock')).toBeLessThan(srcdoc.indexOf('kernlPreview'));
+  expect(srcdoc.indexOf('data-kernl-insertion-lock')).toBeLessThan(srcdoc.indexOf('<script type="module"'));
 });
 
 test('a running preview applet cannot open a frame of its own', async ({ page }) => {
@@ -128,15 +152,23 @@ test('a running preview applet cannot open a frame of its own', async ({ page })
   expect(await frame!.evaluate(() => document.querySelectorAll('iframe').length)).toBe(0);
 });
 
-test('the guard profile starts strict again after a reload', async ({ page }) => {
+test('the guard starts balanced, and remembers the person turning it off across a reload', async ({ page }) => {
   await page.goto(`${base}/app/?preview=1`);
   await page.getByRole('button', { name: 'Try the preview' }).click();
-  await page.getByRole('button', { name: /^Guard/ }).click();
-  await page.getByRole('radio', { name: /relaxed/ }).check();
-  await expect(page.getByRole('button', { name: /^Guard/ })).toContainText('relaxed');
+  const button = page.getByRole('button', { name: /^Guard/ });
+  await expect(button).toContainText('balanced');
+  await button.click();
+  await page.getByRole('radio', { name: /^off/ }).check();
+  await expect(button).toContainText('Guard · off');
+  await expect(page.getByTestId('guard-limits').getByText('off', { exact: true })).toHaveCount(5);
   await page.reload();
   await page.getByRole('button', { name: 'Try the preview' }).click();
-  await expect(page.getByRole('button', { name: /^Guard/ })).toContainText('strict');
+  await expect(button).toContainText('Guard · off');
+  await button.click();
+  await page.getByRole('radio', { name: /^strict/ }).check();
+  await page.reload();
+  await page.getByRole('button', { name: 'Try the preview' }).click();
+  await expect(button).toContainText('Guard · strict');
 });
 
 test('the default window shows the whole sample applet', async ({ page }) => {
@@ -153,7 +185,7 @@ async function openSample(page: Page, name: string): Promise<void> {
   await page.getByRole('button', { name: 'Open an applet' }).click();
   await page.getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: 'Open' }).click();
   await page.getByRole('button', { name: 'Run' }).click();
-  await expect(page.frameLocator(`iframe[title="${name} applet"]`).getByRole('heading', { name })).toBeVisible();
+  await expect(page.frameLocator(`iframe[title="${name} applet"]`).locator('#granted')).toHaveText(/^Granted:/);
 }
 
 async function startWithNotesAndPulse(page: Page): Promise<void> {
@@ -180,7 +212,7 @@ test('the layout control steps through every layout, and the windows follow with
   await startWithNotesAndPulse(page);
   const control = page.getByRole('button', { name: /^Layout:/ });
   const desk = await page.locator('.desk').boundingBox();
-  const height = desk?.height ?? 0;
+  const height = Math.floor(desk?.height ?? 0);
   const applets = page.frames().filter((frame) => frame.parentFrame() === page.mainFrame());
   expect(applets).toHaveLength(2);
   for (const applet of applets) await applet.evaluate(() => Object.assign(window, { sinceTheStart: true }));
@@ -200,11 +232,20 @@ test('the layout control steps through every layout, and the windows follow with
   expect(await windowRects(page)).toEqual({ Notes: { x: 0, y: 0, w: 716, h: height }, Pulse: { x: 724, y: 0, w: 716, h: height } });
 
   await control.click();
-  await expect(control).toHaveAccessibleName('Layout: main and stack. Switch to floating');
+  await expect(control).toHaveAccessibleName('Layout: main and stack. Switch to stacked');
   expect(await windowRects(page)).toEqual({ Pulse: { x: 0, y: 0, w: 859, h: height }, Notes: { x: 867, y: 0, w: 573, h: height } });
   // The window the person turns to becomes the main one.
   await page.getByRole('toolbar', { name: 'Notes window controls' }).click({ position: { x: 200, y: 10 } });
   await expect.poll(() => windowRects(page)).toEqual({ Notes: { x: 0, y: 0, w: 859, h: height }, Pulse: { x: 867, y: 0, w: 573, h: height } });
+
+  await control.click();
+  await expect(control).toHaveAccessibleName('Layout: stacked. Switch to floating');
+  expect(await windowRects(page)).toEqual({ Notes: { x: 0, y: 0, w: 1440, h: height } });
+  await expect(page.locator('iframe[title="Pulse applet"]')).toBeHidden();
+  await restoreMinimised(page, 'Pulse');
+  await expect(page.locator('iframe[title="Pulse applet"]')).toBeVisible();
+  await expect(page.locator('iframe[title="Notes applet"]')).toBeHidden();
+  expect(await windowRects(page)).toEqual({ Pulse: { x: 0, y: 0, w: 1440, h: height } });
 
   await control.click();
   await expect(control).toHaveAccessibleName('Layout: floating. Switch to tiled');
@@ -212,18 +253,69 @@ test('the layout control steps through every layout, and the windows follow with
   for (const applet of applets) expect(await applet.evaluate(() => 'sinceTheStart' in window)).toBe(true);
 });
 
-test('a minimised window leaves the arrangement and comes back from the dock', async ({ page }) => {
+test('a minimised window leaves the arrangement and comes back from its tab', async ({ page }) => {
   await startWithNotesAndPulse(page);
   await page.getByRole('button', { name: /^Layout:/ }).click();
   await page.getByRole('button', { name: 'Minimise Notes' }).click();
   const width = (await page.locator('.desk').boundingBox())?.width;
   await expect.poll(async () => (await windowRects(page)).Pulse?.w).toBe(width);
   await expect(page.locator('iframe[title="Notes applet"]')).toBeHidden();
-  await page.getByRole('list', { name: 'Minimised windows' }).getByRole('button', { name: 'Notes' }).click();
+  await restoreMinimised(page, 'Notes');
   await expect.poll(async () => Object.keys(await windowRects(page)).sort()).toEqual(['Notes', 'Pulse']);
   await expect(page.locator('iframe[title="Notes applet"]')).toBeVisible();
   await expect(page.locator('section.window.focused')).toHaveAccessibleName('Notes window');
 });
+
+for (const layout of ['stacked', 'floating']) {
+  for (const reuse of [true, false]) {
+    for (const focus of [false, true, undefined]) {
+      test(`intent focus ${focus ?? 'omitted'} with a ${reuse ? 'reused' : 'fresh'} handler in ${layout}`, async ({ page }) => {
+        // The hidden fresh handler is retried for 15 s before the shell gives up, which slow runners add to the rest.
+        if (focus === false && !reuse && layout === 'stacked') test.setTimeout(60_000);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(`${base}/app/?preview=1`);
+        await page.evaluate((id) => localStorage.setItem('preview:kernl:layout:v1', id), layout);
+        await page.reload();
+        await page.getByRole('button', { name: 'Try the preview' }).click();
+        await openSample(page, 'Profiles');
+        const profiles = page.locator('iframe[title="Profiles applet"]');
+        const original = await profiles.getAttribute('data-window-id');
+        await page.getByRole('button', { name: reuse ? 'Minimise Profiles' : 'Close Profiles', exact: true }).click();
+        await openSample(page, 'Notes');
+        await expect(profiles).toBeHidden();
+
+        const notes = page.locator('iframe[title="Notes applet"]');
+        // The sample's own button sends no focus preference, so the request is made through the applet's NAP-INTENT binding.
+        await notes.contentFrame().locator('body').evaluate((_, focus) => {
+          const napplet = (window as unknown as { napplet: { intent: { open(uri: string, options: object): Promise<unknown> } } }).napplet;
+          void napplet.intent.open('napplet:profile/open', { payload: { pubkey: 'decade00'.repeat(8) }, ...(focus === undefined ? {} : { behavior: { focus } }) });
+        }, focus);
+        if (focus === false && !reuse && layout === 'stacked') {
+          // A fresh handler hidden behind the front window cannot connect; the shell asks the person to show it, and switches nothing. Delivery retries for 15 s first.
+          await expect(page.getByText('Show the applet and try again.', { exact: false })).toBeVisible({ timeout: 25_000 });
+          await expect(page.getByRole('region', { name: 'Notes window' })).toHaveClass(/\bfocused\b/);
+          await expect(notes).toBeVisible();
+          await expect(profiles.contentFrame().getByText('Another applet asked this applet to open a profile for decade00…')).toHaveCount(0);
+          return;
+        }
+        await expect(profiles.contentFrame().getByText('Another applet asked this applet to open a profile for decade00…')).toHaveCount(1);
+        const id = await profiles.getAttribute('data-window-id');
+        if (reuse) expect(id).toBe(original);
+        else expect(id).not.toBe(original);
+        const front = focus === false ? 'Notes' : 'Profiles';
+        await expect(page.getByRole('region', { name: `${front} window` })).toHaveClass(/\bfocused\b/);
+        if (focus === false && !reuse && layout === 'floating') {
+          const z = (title: string) => page.getByTitle(`${title} applet`, { exact: true }).evaluate((frame) => Number(getComputedStyle(frame).zIndex));
+          expect(await z('Profiles')).toBeLessThan(await z('Notes'));
+        }
+        if (focus === false && (reuse || layout === 'stacked')) await expect(profiles).toBeHidden();
+        else await expect(profiles).toBeVisible();
+        if (layout === 'stacked' && focus !== false) await expect(notes).toBeHidden();
+        else await expect(notes).toBeVisible();
+      });
+    }
+  }
+}
 
 test('the chosen layout is remembered, and a choice stored by an earlier build still reads', async ({ page }) => {
   await page.goto(`${base}/app/?preview=1`);
@@ -279,21 +371,29 @@ test('a sample applet\'s link asks through the firewall, and the firewall panel 
   await expect(panel.getByLabel('Opening links', { exact: true })).toHaveValue('ask');
 });
 
+const SAMPLE_MAGNET = `magnet:?xt=urn:btih:${'ab'.repeat(20)}&dn=Sample`;
+
+/** Paste a download link into the Downloads panel. Applets cannot ask for one yet: this kehto renders no binding for `torrent` (docs/concepts/download-programs.md). */
+async function pasteDownload(page: Page, link: string): Promise<Locator> {
+  await page.getByRole('button', { name: 'Downloads', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Downloads' });
+  await panel.getByRole('textbox', { name: 'Download link' }).fill(link);
+  await panel.getByRole('button', { name: 'Download', exact: true }).click();
+  return panel;
+}
+
 test('a shared download joins the Downloads panel, fills in and can be saved', async ({ page }) => {
-  const applet = await runPulse(page);
+  await page.goto(`${base}/app/?preview=1`);
+  await page.getByRole('button', { name: 'Try the preview' }).click();
   const asked: string[] = [];
   page.on('dialog', (dialog) => {
     asked.push(dialog.message());
     void dialog.dismiss();
   });
-  await applet.getByRole('button', { name: 'Download a shared file' }).click();
-  await expect(applet.locator('#log li').first()).toContainText('Added to your downloads.');
-  expect(asked).toHaveLength(0);
-
-  await page.getByRole('button', { name: 'Downloads', exact: true }).click();
-  const panel = page.getByRole('dialog', { name: 'Downloads' });
+  const panel = await pasteDownload(page, SAMPLE_MAGNET);
   const job = panel.getByTestId('downloads').getByRole('listitem').filter({ hasText: 'Sample' });
   await expect(job).toHaveCount(1);
+  expect(asked).toHaveLength(0);
   await expect(job).toHaveAttribute('data-state', 'done', { timeout: 10_000 });
   await expect(job.locator('.status')).toHaveText(/^Finished · 64\.0 KB of 64\.0 KB$/);
   const saved = page.waitForEvent('download');
@@ -322,7 +422,8 @@ test('a download link pasted into the panel can be paused and resumed', async ({
 });
 
 test('choosing an app on the device hands a shared download off only after the shell asks to leave', async ({ page }) => {
-  const applet = await runPulse(page);
+  await page.goto(`${base}/app/?preview=1`);
+  await page.getByRole('button', { name: 'Try the preview' }).click();
   await openSettings(page, 'Downloads');
   await page.getByRole('radio', { name: /Open in another app/ }).check();
   await expect(page.getByText('Ready (opens an app on your device)')).toHaveCount(4);
@@ -332,11 +433,12 @@ test('choosing an app on the device hands a shared download off only after the s
     asked.push(`${dialog.type()}:${dialog.message()}`);
     void dialog.dismiss();
   });
-  await applet.getByRole('button', { name: 'Download a shared file' }).click();
-  await expect(applet.locator('#log li').first()).toContainText('Handed to an app on your device.');
-  expect(asked).toHaveLength(1);
+  const panel = await pasteDownload(page, SAMPLE_MAGNET);
+  await expect(panel.getByText('Download links open in an app on your device.')).toBeVisible();
+  await expect.poll(() => asked).toHaveLength(1);
   expect(asked[0]).toMatch(/^confirm:Leave kernl and open this link\?/);
-  expect(asked[0]).toContain(`magnet:?xt=urn:btih:${'ab'.repeat(20)}&dn=Sample`);
+  expect(asked[0]).toContain(SAMPLE_MAGNET);
+  await expect(panel.getByText('Nothing downloading.')).toBeVisible();
 
   await page.reload();
   await page.getByRole('button', { name: 'Try the preview' }).click();
@@ -354,8 +456,8 @@ test('settings say downloads from peers happen in kernl, and sharing and mail op
 
 test('an empty desktop reads as two sentences and the sign-in choices follow the preview', async ({ page }) => {
   await page.goto(`${base}/app/?preview=1`);
-  await expect(page.getByRole('heading', { name: 'Sign in another way' })).toBeVisible();
-  await page.getByRole('button', { name: 'Try the preview' }).click();
+  await expect(page.getByRole('list', { name: 'Ways to sign in' })).toBeVisible();
+  await page.getByRole('button', { name: /^Try the preview/ }).click();
   await expect(page.locator('.desktop .empty p')).toHaveText(/^No applets open\. (Press|Use)/);
 });
 
@@ -380,7 +482,8 @@ test('settings show a new account suggested inbox and outbox relays, and say how
   await field.press('Enter');
   await expect(page.getByRole('alert')).toHaveText('Enter a relay address such as nos.lol.');
   await page.getByRole('button', { name: 'Publish this list' }).click();
-  await expect(page.getByText('Saved to all 4 relays')).toBeVisible();
+  // The list goes to every inbox and outbox, and to the lookup relays (NIP-65).
+  await expect(page.getByText('Saved to all 6 relays')).toBeVisible();
   await expect(page.getByText('Nothing published yet. These are suggestions.')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Publish this list' })).toBeDisabled();
   // The shell's own lists say what each is for, and the outbox is no longer a separate local list.
@@ -431,7 +534,7 @@ test('an applet opens its settings, the shell draws the form from its schema and
   await page.getByRole('checkbox', { name: /its settings/ }).check();
   await page.getByRole('button', { name: 'Run' }).click();
   const applet = page.frameLocator('iframe[data-window-id]');
-  await expect(applet.getByRole('heading', { name: 'Notes' })).toBeVisible();
+  await expect(applet.locator('#granted')).toHaveText(/^Granted:/);
 
   await applet.getByRole('button', { name: 'Open its settings' }).click();
   const form = page.getByRole('dialog', { name: 'Notes settings' });

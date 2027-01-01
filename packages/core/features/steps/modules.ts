@@ -7,7 +7,7 @@ import { AccountManager } from 'applesauce-accounts';
 import { ReadonlyAccount } from 'applesauce-accounts/accounts';
 import { createMessagingRegistry } from '@kernlize/messaging';
 import type { ServiceHandler } from '@kehto/runtime';
-import { kernlModules, searchCatalog, setupModules, socialModule, themeModule, toCatalogEntry, type AnyKernlModule, type CatalogEntry, type DomainBinding, type KernelContext, type KernlModule } from '@kernlize/core';
+import { abbreviate, catalogModule, createNotificationRouter, filesModule, stacksModule, messagingModule, privateDm, multiplayerModule, directoryModule, keysModule, kernlModules, mailboxesModule, peopleModule, profilesModule, searchCatalog, setupModules, socialModule, themeModule, toCatalogEntry, type AnyKernlModule, type CatalogEntry, type DomainBinding, type KernelContext, type KernlModule, type RelayTier, type ThemeApi } from '@kernlize/core';
 import { blobFetcher, boot, k, settle, vector } from './kernl.js';
 import { attempt, scratch, splitList, type CoreWorld } from './world.js';
 
@@ -30,6 +30,12 @@ function named(world: CoreWorld, name: string): readonly AnyKernlModule[] {
     kernl: () => kernlModules(),
     theme: () => [themeModule()],
     social: () => [socialModule()],
+    directory: () => [directoryModule()],
+    mailboxes: () => [mailboxesModule()],
+    catalog: () => [catalogModule()],
+    stacks: () => [stacksModule()],
+    multiplayer: () => [multiplayerModule()],
+    keys: () => [keysModule()],
     clock: () => [{ id: 'clock', setup: () => ({ api: { now: () => 42 } }) } satisfies KernlModule<'clock', { now(): number }>],
     'needs-clock': () => [{ id: 'needs-clock', requires: ['clock'], setup: (context) => ({ api: { time: () => context.use<{ now(): number }>('clock').now() } }) }],
     first: () => [recorder(world, 'first')],
@@ -40,7 +46,18 @@ function named(world: CoreWorld, name: string): readonly AnyKernlModule[] {
     'relay-thief': () => [{ id: 'relay-thief', setup: () => ({ services: { relay: ANSWER } }) }],
     'storage-thief': () => [{ id: 'storage-thief', setup: () => ({ services: { storage: ANSWER } }) }],
     grants: () => [{ id: 'grants', setup: () => ({ api: {} }) }],
-    profiles: () => [{ id: 'profiles', setup: () => ({}) }],
+    profiles: () => [profilesModule()],
+    people: () => [peopleModule()],
+    'needs-multiplayer': () => [{ id: 'needs-multiplayer', requires: ['multiplayer'], setup: () => ({}) }],
+    'needs-messaging': () => [{ id: 'needs-messaging', requires: ['messaging'], setup: () => ({}) }],
+    'private-messaging': () => [messagingModule({ providers: [privateDm()] })],
+    'needs-downloads': () => [{ id: 'needs-downloads', requires: ['downloads'], setup: () => ({}) }],
+    'needs-bridges': () => [{ id: 'needs-bridges', requires: ['bridges'], setup: () => ({}) }],
+    'needs-intents': () => [{ id: 'needs-intents', requires: ['intents'], setup: () => ({}) }],
+    'needs-catalog': () => [{ id: 'needs-catalog', requires: ['catalog'], setup: () => ({}) }],
+    'needs-settings': () => [{ id: 'needs-settings', requires: ['settings'], setup: () => ({}) }],
+    'needs-files': () => [{ id: 'needs-files', requires: ['files'], setup: () => ({}) }],
+    'needs-cache': () => [{ id: 'needs-cache', requires: ['cache'], setup: () => ({}) }],
     'needs-directory': () => [{ id: 'needs-directory', requires: ['directory'], setup: () => ({}) }],
     probe: () => [{ id: 'probe', setup: (context) => ({ api: context }) } satisfies KernlModule<'probe', KernelContext>],
     'binding-only': () => [{ id: 'binding-only', setup: () => ({ extensions: { domains: ['fs'], bindings: { fs: COUNT_BINDING } } }) }],
@@ -61,8 +78,14 @@ function probe(world: CoreWorld): KernelContext {
   return Reflect.get(k(world).kernl, 'probe') as KernelContext;
 }
 
-Given(/^the shell loads (kernl's|no) modules$/, (world: CoreWorld, which: string) => {
-  scratch(world).modules = which === 'no' ? [] : undefined;
+Given(/^the shell loads (kernl's|no|the example host's) modules$/, (world: CoreWorld, which: string) => {
+  // The example host's list is examples/minimal-host's: private messages and uploads, nothing else (#76).
+  const lists: Record<string, readonly AnyKernlModule[] | undefined> = { "kernl's": undefined, no: [], "the example host's": [messagingModule({ providers: [privateDm()] }), filesModule()] };
+  scratch(world).modules = lists[which];
+});
+
+Given('the shell loads only the messaging module', (world: CoreWorld) => {
+  scratch(world).modules = [messagingModule({ providers: [privateDm()] })];
 });
 
 Given('a kernl shell over that host and pool with modules {string}', (world: CoreWorld, names: string) => {
@@ -79,6 +102,10 @@ Then('the modules were disposed in the order {string}', (world: CoreWorld, order
 
 Then('the shell has a {string} member', (world: CoreWorld, id: string) => {
   expect(id in k(world).kernl).toBe(true);
+});
+
+Then("the shell's messaging providers are {string}", (world: CoreWorld, ids: string) => {
+  expect(k(world).kernl.messaging.list().map((entry) => entry.provider.id)).toEqual(splitList(ids));
 });
 
 Then('the shell has no {string} member', (world: CoreWorld, id: string) => {
@@ -115,8 +142,9 @@ When('the probe signs a kind {int} note for the mounted window', async (world: C
   });
 });
 
-Then('the probe holds a signed kind {int} note by the signed-in identity', (world: CoreWorld, kind: number) => {
-  expect(scratch(world).probeSigned).toMatchObject({ kind, pubkey: k(world).kernl.session?.pubkey });
+Then('the probe holds a signed kind {int} note by the signed-in identity', async (world: CoreWorld, kind: number) => {
+  const signed = await (scratch(world).probeSigned as Promise<unknown>);
+  expect(signed).toMatchObject({ kind, pubkey: k(world).kernl.session?.pubkey });
 });
 
 Then('the probe sees {string} in the mounted window', (world: CoreWorld, dTag: string) => {
@@ -128,7 +156,31 @@ When('the probe asks for the module {string}', async (world: CoreWorld, id: stri
   await attempt(world, () => probe(world).use(id));
 });
 
-Then('the probe reaches the kernel parts {string}', (world: CoreWorld, ids: string) => {
+/** The theme module's api, as the shell reaches it: `kernl.theme`. */
+function themeApi(world: CoreWorld): ThemeApi {
+  return Reflect.get(k(world).kernl, 'theme') as ThemeApi;
+}
+
+When('the shell publishes a theme background {string} text {string} primary {string}', async (world: CoreWorld, background: string, text: string, primary: string) => {
+  themeApi(world).publish({ colors: { background, text, primary } });
+  await settle();
+});
+
+/** The palette of what the applet was told last, by the envelope that carried it. */
+function paletteOf(world: CoreWorld, type: string): unknown {
+  const message = k(world).received.filter((entry) => entry.type === type).at(-1);
+  return (message?.theme as { colors?: unknown } | undefined)?.colors;
+}
+
+Then('the applet was told the theme changed to background {string}, text {string} and primary {string}', (world: CoreWorld, background: string, text: string, primary: string) => {
+  expect(paletteOf(world, 'theme.changed')).toEqual({ background, text, primary });
+});
+
+Then('the applet was told the theme is background {string}, text {string} and primary {string}', (world: CoreWorld, background: string, text: string, primary: string) => {
+  expect(paletteOf(world, 'theme.get.result')).toEqual({ background, text, primary });
+});
+
+Then('the probe reaches the modules {string}', (world: CoreWorld, ids: string) => {
   for (const id of splitList(ids)) expect(probe(world).use(id)).toBe(k(world).kernl[id as 'profiles' | 'people']);
 });
 
@@ -154,8 +206,9 @@ function setUp(world: CoreWorld, names: string, bindings: boolean): ReturnType<t
     storage: scratch(world).storage,
     accounts: kernl.accounts,
     consent: async () => undefined,
-    network: { profiles: kernl.profiles, people: kernl.people, replaceableLoader: () => EMPTY },
+    replaceableLoader: () => EMPTY,
     appletOf: () => undefined,
+    notifications: createNotificationRouter({ host: { notify: () => undefined }, sourceOf: () => undefined }),
   }, bindings);
 }
 
@@ -205,6 +258,13 @@ When('the probe starts signing a kind {int} event for the mounted window', async
   await settle();
 });
 
+When('the probe starts signing a kind {int} note for the mounted window', async (world: CoreWorld, kind: number) => {
+  const windowId = k(world).plan?.windowId ?? 'none';
+  // Held open: the next step is the person's answer, and the signing ends after it (D-092).
+  scratch(world).probeSigned = probe(world).sign(windowId, { kind, tags: [], content: 'hello', created_at: 1_700_000_000 });
+  await settle();
+});
+
 Then("the probe's signing ended with {string}", async (world: CoreWorld, outcome: string) => {
   expect(await (scratch(world).probeSigning as Promise<string>)).toBe(outcome);
 });
@@ -225,4 +285,60 @@ Given('a kernl shell over that host and pool for that fresh key, already signed 
   accounts.addAccount(account);
   accounts.setActive(account);
   boot(world, { accounts }, blobFetcher(world));
+});
+
+Then('the shell session label eventually is the start of that fresh key', async (world: CoreWorld) => {
+  await expect.poll(() => k(world).kernl.session?.label, { timeout: 3000 }).toBe(abbreviate(scratch(world).freshKey as string));
+});
+
+Then('the probe holds the signed-in signer, and finds nothing by the name {string}', async (world: CoreWorld, id: string) => {
+  expect(await probe(world).signer()?.getPublicKey()).toBe(k(world).kernl.session?.pubkey);
+  expect(probe(world).find(id)).toBeUndefined();
+});
+
+Then('the probe holds no signer, and finds the {string} module', (world: CoreWorld, id: string) => {
+  expect(probe(world).signer()).toBeUndefined();
+  expect(probe(world).find(id)).toBe(Reflect.get(k(world).kernl, id));
+});
+
+Then('the {string} tier stays {string}', async (world: CoreWorld, tier: RelayTier, urls: string) => {
+  await settle();
+  expect(k(world).kernl.relays.get()[tier]).toEqual(splitList(urls));
+});
+
+Then('the shell lists its store as {string}', async (world: CoreWorld, titles: string) => {
+  const listed = await Reflect.get(k(world).kernl, 'catalog').load();
+  expect(listed.map((entry: CatalogEntry) => entry.title)).toEqual(splitList(titles));
+});
+
+When('the applet asks to bind {string} to {string} over its port', async (world: CoreWorld, id: string, chord: string) => {
+  k(world).channel?.port1.postMessage({ type: 'keys.registerAction', id: `register-${id}`, action: { id, label: id, defaultKey: chord } });
+  // Registrations are held through a window's first second (D-054); wait past it before saying there was no answer.
+  const answered = (): boolean => k(world).received.some((message) => message.type === 'keys.registerAction.result');
+  for (let waited = 0; waited < 2000 && !answered(); waited += 40) await settle();
+});
+
+When('the shell tries to install the resolved applet', async (world: CoreWorld) => {
+  const summary = k(world).summary;
+  await attempt(world, () => k(world).kernl.install(summary as NonNullable<typeof summary>));
+});
+
+When('the applet asks for remote tools over its port', async (world: CoreWorld) => {
+  scratch(world).callsBefore = scratch(world).pool.calls.length;
+  k(world).channel?.port1.postMessage({ type: 'cvm.discover', id: 'discover-1' });
+  await settle();
+});
+
+Then('the fake pool was then asked on the {string} tier', (world: CoreWorld, tier: RelayTier) => {
+  const relays = [...k(world).kernl.relays.get()[tier]];
+  expect(scratch(world).pool.calls.slice(scratch(world).callsBefore as number).some((call) => call.relays.length > 0 && call.relays.every((relay) => relays.includes(relay)))).toBe(true);
+});
+
+Given('a kernl shell over that host and pool whose remote tools look on {string}', (world: CoreWorld, relays: string) => {
+  boot(world, { remoteTools: { relays: splitList(relays), registry: [] } }, blobFetcher(world));
+});
+
+Then('the fake pool was then asked on {string}', (world: CoreWorld, relays: string) => {
+  const wanted = splitList(relays);
+  expect(scratch(world).pool.calls.slice(scratch(world).callsBefore as number).some((call) => call.relays.length > 0 && call.relays.every((relay) => wanted.includes(relay)))).toBe(true);
 });

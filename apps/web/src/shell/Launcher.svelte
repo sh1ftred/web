@@ -1,39 +1,67 @@
 <script lang="ts">
   import Publisher from './Publisher.svelte';
-  import type { AppletSummary, BootMode, CatalogEntry, MountPlan, ShellKernl, StorageLike } from './contract';
+  import type { AppletPointer, AppletStack, AppletSummary, BootMode, CatalogEntry, MountPlan, ShellKernl, StackMember, StorageLike } from './contract';
   import AppletReview from './AppletReview.svelte';
+  import AuthorsBrowser from './AuthorsBrowser.svelte';
+  import AuthorView from './AuthorView.svelte';
   import InstalledApplets from './InstalledApplets.svelte';
   import { explainOpenFailure } from './launcher-reasons';
   import { forgetRecent, readRecent, rememberRecent, type RecentApplet } from './recent';
+  import StackBrowser from './StackBrowser.svelte';
+  import { stackMembers, startingStackChoices, type StackChoices, type StackGrantMember } from './stack-grants';
+  import type { GrantChoices } from '@kernlize/ui-model';
+  import { installStack, missedWords, openStack, resolveStack } from './stack-opening';
+  import StackReview from './StackReview.svelte';
   import StoreBrowser from './StoreBrowser.svelte';
+  import ScrollBrowser from './ScrollBrowser.svelte';
+  import type { WindowStack } from './window-store.svelte';
 
   interface Props {
     kernl: ShellKernl;
     mode: BootMode;
     storage: StorageLike;
     initialAddress?: string;
-    onopen: (plan: MountPlan) => void;
+    onopen: (plan: MountPlan, stack?: WindowStack) => void;
+    onopenmember: (member: StackGrantMember, choice: GrantChoices, remember: boolean, stack: WindowStack) => Promise<void>;
+    onopenall: (problem: string | null) => void;
+    /** Open Settings at the servers, where the scroll relays are. */
+    onrelays?: () => void;
+    /** Open someone's profile in the person's profile applet. */
+    onperson?: (pubkey: string) => void;
   }
 
-  const { kernl, mode, storage, initialAddress = '', onopen }: Props = $props();
+  const { kernl, mode, storage, initialAddress = '', onopen, onopenmember, onopenall, onrelays, onperson }: Props = $props();
 
-  type Tab = 'store' | 'installed' | 'recent';
+  type Tab = 'store' | 'authors' | 'stacks' | 'scrolls' | 'installed' | 'recent';
 
   // The address the shell resolves stays in state; the search field is cleared once an applet is
   // found, so a raw address is never echoed back in the summary (D-006).
   let tab = $state<Tab>('store');
-  let address = $state('');
-  let summary = $state.raw<AppletSummary | null>(null);
+  let review = $state.raw<{ summary: AppletSummary; address: string; stack?: WindowStack | undefined } | null>(null);
+  // A stack waiting for the person's answer: its applets are resolved and installed, none is planned yet.
+  let pending = $state.raw<{ stack: AppletStack; members: readonly StackGrantMember[]; missed: number } | null>(null);
+  let info = $state<string | null>(null);
   let busy = $state(false);
+  /** The stack being looked up to open applets, not an install-only lookup. */
+  let openingStack = $state<string | null>(null);
   let error = $state<string | null>(null);
   let recent = $state.raw<readonly RecentApplet[]>(readRecent(storage));
+  // Whose applets the store shows, after their name was clicked in a listing or under Authors.
+  let author = $state<string | null>(null);
+  const showAuthor = (pubkey: string): void => {
+    info = null;
+    error = null;
+    author = pubkey;
+  };
 
-  async function resolve(target: string): Promise<void> {
-    address = target.trim();
+  /** Look up one applet and put it in front of the person, as the review that single applets get. */
+  async function look(pointer: AppletPointer, shown: string, stack?: WindowStack): Promise<void> {
+    info = null;
     error = null;
     busy = true;
     try {
-      summary = await kernl.resolve(kernl.decodePointer(address));
+      const summary = await kernl.resolve(pointer);
+      review = { summary, address: pointer.kind === 'event' ? shown : summary.address, stack };
     } catch (reason) {
       error = explainOpenFailure(reason);
     } finally {
@@ -41,10 +69,89 @@
     }
   }
 
-  async function run(found: AppletSummary): Promise<void> {
+  async function resolve(target: string): Promise<void> {
+    const address = target.trim();
+    try {
+      await look(kernl.decodePointer(address), address);
+    } catch (reason) {
+      error = explainOpenFailure(reason);
+    }
+  }
+
+  async function run(found: AppletSummary, address: string, stack?: WindowStack): Promise<void> {
     const plan = await kernl.plan(found);
     recent = rememberRecent(storage, { address, title: found.title, publisher: found.publisher });
-    onopen(plan);
+    onopen(plan, stack);
+  }
+
+  /**
+   * Install every applet a stack names, then ask for the permissions of the ones
+   * the person ticked to open. An applet installed but not opened runs later, when
+   * another applet asks it for something.
+   */
+  async function pickStack(stack: AppletStack, chosen: readonly StackMember[]): Promise<void> {
+    review = null;
+    info = null;
+    error = null;
+    busy = true;
+    openingStack = chosen.length > 0 ? stack.id : null;
+    try {
+      const { found, missed } = await resolveStack(kernl, stack);
+      if (found.length === 0) {
+        error = missedWords({ opened: 0, missed }, stack) ?? null;
+        return;
+      }
+      installStack(kernl, found);
+      const ticked = found.filter((entry) => chosen.some((member) => member.catalogId === entry.manifest.catalogId));
+      if (ticked.length === 0) {
+        info = `${found.length} ${found.length === 1 ? 'applet is' : 'applets are'} installed. Open one from Yours, or let another applet ask for it.`;
+        error = missed > 0 ? `${missed} of ${stack.members.length} applets could not be installed.` : null;
+        return;
+      }
+      pending = { stack, members: stackMembers(kernl, ticked), missed };
+    } catch (reason) {
+      error = explainOpenFailure(reason);
+    } finally {
+      busy = false;
+      openingStack = null;
+    }
+  }
+
+  /** Open one applet of a stack on its own, through the review a single applet gets. */
+  async function openMember(stack: AppletStack, member: StackMember): Promise<void> {
+    await look({ kind: 'address', pubkey: member.pubkey, identifier: member.identifier, eventKind: member.eventKind, relays: member.relays }, member.ref, { id: stack.id, title: stack.title });
+  }
+
+  /** Install every applet of a stack, opening none of them: the whole stack waits in Yours. */
+  async function installAll(stack: AppletStack): Promise<void> {
+    await pickStack(stack, []);
+  }
+
+  /** Install one applet of a stack on its own, opening nothing. */
+  async function installMember(_stack: AppletStack, member: StackMember): Promise<void> {
+    info = null;
+    error = null;
+    busy = true;
+    try {
+      const summary = await kernl.resolve({ kind: 'address', pubkey: member.pubkey, identifier: member.identifier, eventKind: member.eventKind, relays: member.relays });
+      kernl.install(summary);
+      info = `${summary.title} is installed. Open it from Yours, or let another applet ask for it.`;
+    } catch (reason) {
+      error = explainOpenFailure(reason);
+    } finally {
+      busy = false;
+    }
+  }
+
+  /** The person answered for the stack: write its grants and open the ticked applets in turn. */
+  async function openPending(choices: StackChoices, remember: boolean): Promise<void> {
+    const stack = pending;
+    if (!stack) return;
+    const { id, title } = stack.stack;
+    const opening = await openStack(stack.members, (member, index) => onopenmember(member, choices[index]!, remember, { id, title }));
+    pending = null;
+    error = missedWords({ opened: opening.opened, missed: opening.missed + stack.missed }, stack.stack) ?? null;
+    if (opening.opened > 0) onopenall(error);
   }
 
   $effect(() => {
@@ -53,23 +160,49 @@
 </script>
 
 <div class="launcher">
-  {#if summary}
-    {#key summary}
-      <AppletReview {kernl} {summary} {storage} action="Run" onback={() => (summary = null)} onconfirm={run} />
+  {#if pending}
+    <StackReview
+      stack={pending.stack}
+      members={pending.members}
+      choices={startingStackChoices(pending.members)}
+      {storage}
+      onback={() => (pending = null)}
+      onconfirm={openPending}
+    />
+  {:else if review}
+    {@const { summary, address, stack } = review}
+    {#key review}
+      <AppletReview {kernl} {summary} {storage} {onperson} action="Run" onback={() => (review = null)} onconfirm={(found) => run(found, address, stack)} />
+    {/key}
+  {:else if author}
+    {#if error}<p class="shell-error" role="alert">{error}</p>{/if}
+    {#key author}
+      <AuthorView {kernl} pubkey={author} {busy} onpick={(entry: CatalogEntry) => resolve(entry.address)} onaddress={resolve} onprofile={(pubkey) => onperson?.(pubkey)} onback={() => (author = null)} />
     {/key}
   {:else}
     <div class="tabs" role="tablist" aria-label="Applets">
       <button type="button" role="tab" aria-selected={tab === 'store'} class:on={tab === 'store'} onclick={() => (tab = 'store')}>Store</button>
+      <button type="button" role="tab" aria-selected={tab === 'authors'} class:on={tab === 'authors'} onclick={() => (tab = 'authors')}>Authors</button>
+      <button type="button" role="tab" aria-selected={tab === 'stacks'} class:on={tab === 'stacks'} onclick={() => (tab = 'stacks')}>Stacks</button>
+      <button type="button" role="tab" aria-selected={tab === 'scrolls'} class:on={tab === 'scrolls'} onclick={() => (tab = 'scrolls')}>Scrolls</button>
       <button type="button" role="tab" aria-selected={tab === 'installed'} class:on={tab === 'installed'} onclick={() => (tab = 'installed')}>Yours</button>
       {#if recent.length}
         <button type="button" role="tab" aria-selected={tab === 'recent'} class:on={tab === 'recent'} onclick={() => (tab = 'recent')}>Recent</button>
       {/if}
     </div>
     {#if error}<p class="shell-error" role="alert">{error}</p>{/if}
+    {#if info}<p class="shell-muted" role="status">{info}</p>{/if}
 
     {#if tab === 'store'}
-      {#if mode === 'preview'}<p class="shell-muted" role="note">The preview is offline, so the store shows its three sample applets. Sign in to the live shell to browse every published applet.</p>{/if}
-      <StoreBrowser {kernl} {busy} onpick={(entry: CatalogEntry) => resolve(entry.address)} onaddress={resolve} />
+      {#if mode === 'preview'}<p class="shell-muted" role="note">The preview never reaches the network, so the store shows its three sample applets. Sign in to the live shell to browse every published applet.</p>{/if}
+      <StoreBrowser {kernl} {busy} onpick={(entry: CatalogEntry) => resolve(entry.address)} onaddress={resolve} onchangescroll={() => (tab = 'scrolls')} onperson={showAuthor} />
+    {:else if tab === 'authors'}
+      <AuthorsBrowser {kernl} onauthor={showAuthor} />
+    {:else if tab === 'scrolls'}
+      {#if mode === 'preview'}<p class="shell-muted" role="note">The preview never reaches the network, so Scrolls shows the built-in and two samples.</p>{/if}
+      <ScrollBrowser {kernl} {onrelays} onused={() => (tab = 'store')} />
+    {:else if tab === 'stacks'}
+      <StackBrowser {kernl} {busy} opening={openingStack} onopenstack={pickStack} oninstallstack={installAll} onopenmember={openMember} oninstallmember={installMember} />
     {:else if tab === 'installed'}
       <InstalledApplets {kernl} {mode} {busy} onopen={resolve} />
     {:else}
@@ -78,7 +211,7 @@
           <li class="shell-card row">
             <div>
               <h4>{entry.title}</h4>
-              <p class="shell-muted"><Publisher {kernl} applet={entry} /></p>
+              <p class="shell-muted"><Publisher {kernl} applet={entry} onperson={showAuthor} avatar /></p>
             </div>
             <div class="shell-actions">
               <button type="button" class="shell-button" onclick={() => resolve(entry.address)} disabled={busy}>Open</button>
@@ -92,11 +225,19 @@
 </div>
 
 <style>
+  /* The window centres what it holds; the launcher fills it, so a short list keeps the window's width. */
+  .launcher {
+    width: 100%;
+  }
+
   .tabs {
     display: flex;
     gap: 0.25rem;
     border-bottom: 1px solid var(--line);
     margin-bottom: 1rem;
+    /* Six tabs are wider than a phone: the row scrolls sideways rather than pushing the window wider. */
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
   .tabs button {
@@ -107,6 +248,7 @@
     border-bottom: 2px solid transparent;
     padding: 0.4rem 0.75rem;
     cursor: pointer;
+    flex: none;
   }
 
   .tabs button.on {

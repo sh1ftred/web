@@ -2,11 +2,12 @@ Feature: Floor: an applet that reads messages is sealed, whatever modules are lo
   The domains that may go with messages are an allowlist. Any domain not on it,
   including one a module adds, is withheld from an applet that reads messages,
   unless the person keeps that one domain beside messages (D-046, D-060, D-061).
+  Messages themselves come from the messaging module; the seal is the kernel's.
 
   Scenario: the allowlist is fixed
     Given a restrictive kehto ACL state in memory
     And kernl grants over empty storage offering "shell,inc,theme,identity,storage,config,notify,keys,intent,dm,relay,outbox,upload,webrtc,cvm,resource,link"
-    Then the domains that may go with messages are "shell,dm,identity,theme,storage,config,notify,keys,intent"
+    Then the domains that may go with messages are "shell,dm,identity,theme,storage,config,notify,keys,gamepad,intent"
 
   Scenario: a domain the shell has no words for yet is withheld
     Given a restrictive kehto ACL state in memory
@@ -24,7 +25,7 @@ Feature: Floor: an applet that reads messages is sealed, whatever modules are lo
     And the ACL denies "intent:write" for "chat"
 
   Scenario Outline: granting messages to a running applet that holds the network stops it
-    Given the shell loads <modules> modules
+    Given the shell loads <modules>
     And a kernl host over empty storage
     And a fake applesauce pool serving a signed manifest for "chat" requiring "relay"
     And a kernl shell over that host and pool
@@ -36,6 +37,14 @@ Feature: Floor: an applet that reads messages is sealed, whatever modules are lo
     And the mounted frame was removed
 
     Examples:
-      | modules | theme          |
-      | kernl's | offers         |
-      | no      | does not offer |
+      | modules                    | theme          |
+      | kernl's modules            | offers         |
+      | only the messaging module  | does not offer |
+      | the example host's modules | does not offer |
+
+  Scenario: a shell with no modules offers no messages, so no grant can seal an applet
+    Given the shell loads no modules
+    And a kernl host over empty storage
+    And a fake applesauce pool serving a signed manifest for "chat" requiring "relay"
+    And a kernl shell over that host and pool
+    Then the shell does not offer "dm"

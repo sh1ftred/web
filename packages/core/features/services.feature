@@ -11,20 +11,11 @@ Feature: Shell services and adapter
     And kernl services with a signing account and a fake bridge registry
 
   Scenario: the registry covers the domains kernl serves
-    Then the service registry has "relay,identity,theme,keys,notify,link,resource,media,dm,outbox,cvm"
+    Then the service registry has "relay,identity,theme,notify,link,resource,media,outbox"
 
-  Scenario: the theme can be left to a module, and social actions handed in
-    Given kernl services that leave the theme to a module and are handed social actions
-    Then the service registry has "relay,identity,keys,notify,link,resource,media,dm,outbox,cvm,common"
-
-  Scenario: remote tools look for servers on the general relays when the host names none
-    When service "cvm" handles '{"type":"cvm.discover","id":"d1"}' from window "w1"
-    Then the fake pool received a "req" for the "super" tier
-
-  Scenario: remote tools look where the host says, with the families it vouches for
-    Given kernl services whose remote tools look on "wss://tools.example" with no families
-    When service "cvm" handles '{"type":"cvm.discover","id":"d1"}' from window "w1"
-    Then the fake pool received a "req" for "wss://tools.example"
+  Scenario: the theme can be left to a module, and uploads and settings handed in
+    Given kernl services that leave the theme to a module and are handed an uploader and settings
+    Then the service registry has "relay,identity,notify,link,resource,media,outbox,config,upload"
 
   Scenario: notifications surface through the host
     When service "notify" handles '{"type":"notify.send","id":"n1","title":"Hello","body":"World"}' from window "w1"
@@ -65,10 +56,6 @@ Feature: Shell services and adapter
     And the service replied with a "resource.bytes.result"
     And the resource init for window "ghost" names "shell" as requester
     And the resource init keeps headers when the service passes them
-
-  Scenario: direct messages answer through the composite backend
-    When service "dm" handles '{"type":"dm.status","id":"d1"}' from window "w1"
-    Then the service replied with a "dm.status.result"
 
   Scenario: outbox reads and writes use the router over the pool and the active signer
     Given the fake pool serves 1 events
@@ -153,3 +140,88 @@ Feature: Shell services and adapter
       | nzb    | https://indexer.example/get/1.nzb                                       | https://indexer.example/get/1.nzb                                       |
       | slsk   | slsk://ada/Music/01.flac                                                | slsk://ada/Music/01.flac                                                |
       | mailto | mailto:ada@example.com?subject=Hi                                       | mailto:ada@example.com?subject=Hi                                       |
+
+  Scenario: A named applet address is put to the person, never opened as a web link
+    Given kernl services with an internal applet link review
+    And the exact link passes the firewall
+    When window "w1" opens a link to a kind 35129 address
+    Then the shell asked to open an applet link from "w1" naming "Toy Rocket"
+    And the review names the applet "routstr-stats" at the relays "wss://relay.damus.io, wss://nos.lol"
+    And the firewall was asked about the link 1 times
+    When the person allows the applet link
+    Then the service replied with a "link.open.result" whose "status" is "opened"
+    And the host opened 0 links
+
+  Scenario: Refusing the review opens nothing
+    Given kernl services with an internal applet link review
+    When window "w1" opens a link to a kind 35129 address
+    Then the shell asked to open an applet link from "w1" naming "Toy Rocket"
+    When the person refuses the applet link
+    Then the service replied with a "link.open.result" whose "status" is "denied"
+    And the host opened 0 links
+
+  Scenario: A named applet address needs no relay hints
+    Given kernl services with an internal applet link review
+    When window "w1" opens an applet-shaped link with "no relay hints"
+    Then the shell asked to open an applet link from "w1" naming "Toy Rocket"
+    And the review names the applet "test" at the relays ""
+    When the person allows the applet link
+    Then the service replied with a "link.open.result" whose "status" is "opened"
+    And the host opened 0 links
+
+  Scenario: The relays a link names are cut to the secure, public ones the shell may dial
+    Given kernl services with an internal applet link review
+    When window "w1" opens an applet-shaped link with "unusable relay hints"
+    Then the review names the applet "test" at the relays "wss://nos.lol"
+
+  Scenario: An all-caps address names the same applet
+    Given kernl services with an internal applet link review
+    When window "w1" opens an applet-shaped link with "all caps"
+    Then the review names the applet "routstr-stats" at the relays "wss://relay.damus.io, wss://nos.lol"
+    When the person allows the applet link
+    Then the service replied with a "link.open.result" whose "status" is "opened"
+
+  Scenario Outline: Other applet-shaped links are refused before the firewall asks
+    Given kernl services with an internal applet link review
+    And the exact link passes the firewall
+    When window "w1" opens an applet-shaped link with "<defect>"
+    Then the service replied with a "link.open.result" whose "status" is "denied"
+    And the service replied with a "link.open.result" whose "error" is "unsupported-scheme"
+    And no applet link was put to the person
+    And the firewall was asked about the link 0 times
+    And the host opened 0 links
+
+    Examples:
+      | defect        |
+      | wrong kind    |
+      | malformed     |
+      | query suffix  |
+      | fragment      |
+      | authority     |
+      | mixed case    |
+      | space         |
+
+  Scenario Outline: A message kehto does not answer gets no reply from the shell
+    Given kernl services with an internal applet link review
+    When service "link" handles '<message>' from window "w1"
+    Then <outcome>
+
+    Examples:
+      | message                                            | outcome                                                                  |
+      | {"type":"link.open","url":"nostr:naddr1qq"}         | the service sent no reply                                                |
+      | {"type":"link.open","id":"","url":"nostr:naddr1qq"} | the service sent no reply                                                |
+      | {"type":"link.open","id":"x"}                       | the service replied with a "link.open.result" whose "status" is "denied" |
+      | {"type":"notify.send","id":"x"}                     | the service sent no reply                                                |
+
+  Scenario: A link from a window the shell cannot name is refused
+    Given kernl services with an internal applet link review
+    When window "w2" opens a link to a kind 35129 address
+    Then the service replied with a "link.open.result" whose "status" is "denied"
+    And no applet link was put to the person
+    And the host opened 0 links
+
+  Scenario: Without a review to draw, an applet link is refused
+    Given kernl services without an applet link review
+    When window "w1" opens a link to a kind 35129 address
+    Then the service replied with a "link.open.result" whose "status" is "denied"
+    And the host opened 0 links

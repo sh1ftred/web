@@ -9,12 +9,50 @@ import { DEFAULT_WINDOW_SIZE, LAYOUT_KEY, type StorageLike } from './contract';
  * draws what the manager publishes and tells it what the person did.
  */
 
+/**
+ * The window before or after the focused one in the order the bar lists them, wrapping at either
+ * end; with no focused window the first for step 1 and the last for step -1 (D-093).
+ *
+ * @param listed - The windows as the bar lists them, in opening order.
+ * @param focusedId - The window that holds focus now, or `null` when none does.
+ * @param step - `1` for the next window, `-1` for the previous.
+ * @returns The id to focus, or `undefined` when there is no window at all.
+ * @example
+ * ```ts
+ * nextListedWindow([{ id: 'a' }, { id: 'b' }], 'a', 1); // 'b'
+ * ```
+ */
+export function nextListedWindow(listed: readonly { readonly id: string }[], focusedId: string | null, step: 1 | -1): string | undefined {
+  if (listed.length === 0) return undefined;
+  const at = listed.findIndex((window) => window.id === focusedId);
+  const index = at === -1 ? (step === 1 ? 0 : listed.length - 1) : (at + step + listed.length) % listed.length;
+  return listed[index]!.id;
+}
+
+/**
+ * Where a pad's window step starts from (D-093): the focused window when the shell has one,
+ * and otherwise the applet window the person last worked in — the one the chord blurred on
+ * the way to shell navigation, so stepping starts from where they were rather than from the
+ * head of the bar's list.
+ *
+ * @param focusedId - The window that holds focus now, or `null` when none does.
+ * @param lastApplet - The applet window the person last worked in, if any.
+ * @returns The id to step from, or `null` when there is none.
+ * @example
+ * ```ts
+ * padWindowAnchor(null, 'notes'); // 'notes' — blurred from that applet, so the next step leaves it
+ * ```
+ */
+export function padWindowAnchor(focusedId: string | null, lastApplet: string | undefined): string | null {
+  return focusedId ?? lastApplet ?? null;
+}
+
 export const TITLE_BAR_HEIGHT = 36;
 
 /** Ids an earlier build stored under `LAYOUT_KEY`, and what each is called now. */
 const RENAMED_LAYOUTS: Readonly<Record<string, string>> = { tiled: 'dwindle' };
 
-/** The layouts the bar's layout control steps through: kernl's four, with 8 px between windows and none at the desktop edge. */
+/** The layouts the bar's layout control steps through: kernl's defaults, with 8 px between windows and none at the desktop edge. */
 export function createShellLayouts(): LayoutRegistry {
   return createDefaultLayouts({ gap: 8, margin: 0 });
 }

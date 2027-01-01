@@ -1,13 +1,25 @@
 import type { Kernl } from '@kernlize/core';
+import type { SignerModule } from './signers/contract';
 import type { ShellDownloads } from './downloads';
+import type { ShellTheme } from './shell-theme';
 
 /**
  * The part of the composed shell the UI touches. The event store, the pool and
- * the kehto bridge stay inside the core; the preview implements only this.
+ * the kehto bridge stay inside the core.
+ *
+ * `theme` is the theme module's api, which both modes load. The window manager
+ * tells it the page's colours changed, so the applets that are open follow
+ * them (D-064).
  */
-export type ShellKernl = Omit<Kernl, 'bridge' | 'eventStore' | 'pool'>;
+/** The preview composes no files module, so `fs` is the live shell's only (D-090). */
+export type ShellKernl = Omit<Kernl, 'bridge' | 'eventStore' | 'pool' | 'fs'> & { readonly theme: { publish(theme: ShellTheme): void }; readonly fs?: Kernl['fs'] };
 
 export type {
+  Ask,
+  AskAnswer,
+  AskChannel,
+  AskRenderer,
+  AskRenderers,
   AppletHandle,
   AppletMessage,
   AppletStopDetails,
@@ -16,11 +28,14 @@ export type {
   AppletPointer,
   AppletStatus,
   AppletCatalog,
+  AppletStack,
+  AppletStacks,
   AppletSummary,
   BuiltinApplet,
   CatalogEntry,
   ConsentPrompt,
   ConsentSummary,
+  SignAnswer,
   Firewall,
   FirewallChoice,
   FirewallDecision,
@@ -44,6 +59,7 @@ export type {
   Session,
   SettingsPrompt,
   ShortcutKey,
+  StackMember,
   StorageLike,
 } from '@kernlize/core';
 
@@ -55,8 +71,8 @@ export interface Booted {
   readonly mode: BootMode;
   /** Downloads from peers: the in-page engine and the user's choice of where links go. */
   readonly downloads: ShellDownloads;
-  /** Why the live shell was not used, when it was not. */
-  readonly fallbackReason?: string;
+  /** How people sign in: kernl's own signer, or another a build or the page chose (D-089). */
+  readonly signer: SignerModule;
 }
 
 /** Fits most applets without clipping; the window manager clamps it to the desktop. */

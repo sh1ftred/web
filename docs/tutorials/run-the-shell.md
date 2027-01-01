@@ -14,13 +14,13 @@ Open the hosted preview:
 https://kernl.run/app/?preview=1
 ```
 
-The preview runs the same shell UI over an offline stand-in for the `Kernl` contract, with a store of three preview applets and no network ([D-011](../decisions.md#d-011), [D-026](../decisions.md#d-026)). It behaves like the live shell where it stands in for it: it asks before a write only for the kinds `@kernlize/core` rates destructive, using the core's own `isDestructiveKind` and `describeChange`; its guard observes and stops an applet only by quarantine; a link one of its applets opens asks first, under the same firewall rules as the live shell; it starts in `strict` on every load; and its applets remove WebRTC the way kehto's prelude does. **Messages** opens the Messages applet the shell ships, in both modes, from the same bytes ([D-027](../decisions.md#d-027)). Messaging in the preview goes nowhere: two people have already written, one through each of two providers, so answering the second shows the question the shell asks before a reply leaves another way. In the live shell private and legacy messages are sent for real once you sign in with an account that can encrypt ([Alpha status](../alpha-status.md#messaging-providers-in-the-live-shell)).
+The preview is the real shell: the same kernel and kernl's own modules, over relays that live in the page instead of the network ([D-070](../decisions.md#d-070)). Its store lists three sample applets, signed when the site was built and verified against their manifests when opened, as any applet is ([D-026](../decisions.md#d-026)). Consent, the guard and the firewall are the live shell's own, since they are the same code. Nothing reaches the network: web pages, uploads and direct connections are refused or not offered, and a magnet link fills in from nowhere with a short text file. **Messages** opens the Messages applet the shell ships, in both modes, from the same bytes ([D-027](../decisions.md#d-027)). Two people have already written, one through each of two providers, and each answers after a moment; answering the second shows the question the shell asks before a reply leaves another way. In the live shell private and legacy messages are sent for real once you sign in with an account that can encrypt ([Alpha status](../alpha-status.md#messaging-providers-in-the-live-shell)).
 
-**You should now see** a card headed "Who is at the keyboard?" with a **Try the preview** button. Click it, then **Open an applet**; the store lists *Notes*, *Pulse* and *Profiles* with topic bubbles above them. Type `profle` into the search to see the loose matching, clear it, then open *Notes*, turn on the *network* switch (it starts off, like most grants on a first run), and click **Run**. It appears in a window with buttons to try:
+**You should now see** a card headed "Who is at the keyboard?" with a **Try the preview** button. Click it, then **Open an applet**; the store lists *Notes*, *Pulse* and *Profiles* with topic bubbles above them. Type `profle` into the search to see the loose matching, clear it, then open *Notes* and click **Run**. It appears in a window with buttons to try:
 
-- **Publish a note** goes out without a prompt: a note is routine.
-- **Update your profile** and **Delete a note** ask first: the consent dialog shows what changes, and nothing happens until you answer.
-- **Flood the shell** sends 40 network reads at once; the guard panel (*Guard · strict · N* in the bar) records the burst.
+- **Publish a note** asks first, as everything does: the dialog previews the note and offers **Allow for 5 minutes**, **Allow for 10 minutes**, **Allow for 1 hour** or **Allow for 1 day** for this window's routine writes.
+- **Update your profile** and **Delete a note** ask every time and show what changes: a replacing or erasing write is never covered by that answer, and nothing happens until you answer.
+- **Flood the shell** sends 40 network reads at once; the guard panel (*Guard · balanced · N* in the bar) records the burst.
 - **Open a profile** asks another applet to do it. None of yours can yet, so the shell offers the store's *Profiles*; pick it, tick **Always use it to open a profile**, and click **Use this applet**. *Profiles* opens and logs the request; ask again and it goes straight there. See [The store and intents](../concepts/store-and-intents.md).
 
 Without `?preview=1`, `https://kernl.run/app/` is the live shell: everything below from step 3 on works there too, against real relays.
@@ -57,9 +57,9 @@ This runs the Astro dev server for `apps/web`. The landing site is at the root a
 http://localhost:4321/app/
 ```
 
-The first load shows the shell with no account. `boot.ts` has called `createKernl({ host })`, where `host` is the page's `KernlHost`: `localStorage`, the consent dialog, the firewall's questions, the notices, link confirmation and window visibility. The guard is already running in its `strict` profile and the relay tiers are `DEFAULT_RELAY_TIERS`. Add `?preview=1` to the URL to run the offline preview instead.
+The first load shows the shell with no account. `boot.ts` has called `createKernl({ host })`, where `host` is the page's `KernlHost`: `localStorage`, the consent dialog, the firewall's questions, the notices, link confirmation and window visibility. The guard is already running in its `balanced` profile and the relay tiers are `DEFAULT_RELAY_TIERS`. Add `?preview=1` to the URL to run the preview instead.
 
-**You should now see** the sign-in card, "Who is at the keyboard?", with a list headed "Sign in another way". If instead a notice says "Running the preview" with "The live shell could not start (…)", the core failed to load; see [Troubleshooting](../guides/troubleshooting.md).
+**You should now see** the sign-in card, "Who is at the keyboard?", with a list headed "Sign in another way". If instead the page says "The shell could not start." with a reason under it, the core failed to load; see [Troubleshooting](../guides/troubleshooting.md).
 
 ## 3. Sign in
 
@@ -85,9 +85,9 @@ const session = await kernl.login(account);
 session.readOnly; // true for a ReadonlyAccount; writes are then refused
 ```
 
-**You should now see** the desktop: an **Open an applet** button, "Workspace 1 · 0 windows" with a button naming the current layout (`floating` or `tiled`; click it to switch), "No applets open. Press Alt + / or use the button above.", and on the right *Guard · strict · 0*, **Messages** and your account name, whose menu holds **Settings** and **Sign out**. At 720 px wide or less the bar shows **Open** and a **Menu** button instead; the menu sheet holds the guard, messages, layout, minimised windows, **Settings** and **Sign out**, and each window fills the screen.
+**You should now see** the desktop: an **Open an applet** button, "Workspace 1 · 0 windows" with a button naming the current layout (`floating` or `tiled`; click it to switch), "No applets open. Press Alt + / or use the button above.", and on the right *Guard · balanced · 0*, **Messages** and your account name, whose menu holds **Settings** and **Sign out**. At 720 px wide or less the bar shows **Open** and a **Menu** button instead; the menu sheet holds the guard, messages, layout, minimised windows, **Settings** and **Sign out**, and each window fills the screen.
 
-**Settings** opens as a window with five sections listed down its side: **General**, **Servers**, **Messages**, **Connections** and **Downloads**. **Servers** holds your inbox and outbox relays, your file servers and, under "Relays the shell asks", the three relay lists the shell itself asks (Lookup relays, Applet relays, General relays). Each relay and file server is shown by its own host, so `wss://relay.damus.io` reads `relay.damus.io`; add one by typing it into the list's field, such as "Add a lookup relay" (a bare hostname gets `wss://`). **Downloads**, under "Bridges", names each bridge by what it does, *Downloads (web)*, *Downloads (from peers)*, *Downloads (archives)*, *Sharing* and *Mail*, with an "Availability" of "Ready" or "Needs a backend" and what the other side learns. **General**, under "About", shows the shell's version and whether it is live or the offline preview.
+**Settings** opens as a window with five sections listed down its side: **General**, **Servers**, **Messages**, **Connections** and **Downloads**. **Servers** holds your inbox and outbox relays, your file servers and, under "Relays the shell asks", the three relay lists the shell itself asks (Lookup relays, Applet relays, General relays). Each relay and file server is shown by its own host, so `wss://relay.damus.io` reads `relay.damus.io`; add one by typing it into the list's field, such as "Add a lookup relay" (a bare hostname gets `wss://`). **Downloads**, under "Bridges", names each bridge by what it does, *Downloads (web)*, *Downloads (from peers)*, *Downloads (archives)*, *Sharing* and *Mail*, with an "Availability" of "Ready" or "Needs a backend" and what the other side learns. **General**, under "About", shows the shell's version and whether it is live or the preview.
 
 ## 4. Open an applet from the store, or by address
 
@@ -120,13 +120,13 @@ plan.missingRequired; // required domains the user has not allowed
 
 ## 5. Watch the guard
 
-The desktop bar shows *Guard · strict · N*, where N counts guard events this session. Click it to see the profile, the twelve protections with the limit each one applies in the current profile (`kernl.guard.mitigations()`), and "Recent events" (`kernl.guard.events$`). Each event is a sentence naming the applet, what happened and why, for example "Applet Notes went over a limit: too many publishes", which is the guard's `rate:relay:publish`. A quarantined applet has its binding revoked and its frame removed; the window shows "This applet was stopped." and a notice says so.
+The desktop bar shows *Guard · balanced · N*, where N counts guard events this session. Click it to see the profiles and `off`, the five limits with what each applies in the current profile, the seven protections that are always on (`kernl.guard.mitigations()`), and "Recent events" (`kernl.guard.events$`). Each event is a sentence naming the applet, what happened and why, for example "Applet Notes went over a limit: too many publishes", which is the guard's `rate:relay:publish`. A quarantined applet has its binding revoked and its frame removed; the window shows "This applet was stopped." and a notice says so.
 
-Over-budget requests, oversized downloads and oversized queries are dropped by kernl's guard before they are handled, and kehto's runtime charges what it carries out against the same budgets; the guard panel lists what either refuses. Changing the profile here calls `kernl.guard.setProfile(profile)`. The new limits apply at once, and the choice is not remembered across reloads.
+Over-budget requests, oversized downloads and oversized queries are dropped by kernl's guard before they are handled, and kehto's runtime charges what it carries out against the same budgets; the guard panel lists what either refuses. Changing the profile here, or picking `off`, calls `kernl.guard.setProfile(setting)`. The new limits apply at once, and the shell remembers the choice: a reload starts where you left it.
 
 Next to it, **Firewall** opens the rules for what applets may do without asking. To begin with everything you granted is allowed and opening a link asks every time. [Change the firewall rules](../how-tos/change-firewall-rules.md) has the panel and the calls. [Change the guard profile](../how-tos/change-guard-profile.md) has the details and the numbers.
 
-**You should now see** the guard panel with `strict (default)` selected and, for a quiet applet, no events.
+**You should now see** the guard panel with `balanced` selected, "Remembered on this device. Starts at balanced." under the profiles and, for a quiet applet, no events.
 
 ## 6. Grant, revoke, block
 
@@ -140,5 +140,5 @@ Each window's **Grants** button opens its grants panel. It lists the applet's ow
 
 - [Grant and revoke](../how-tos/grant-and-revoke.md) for what each prompt means and what it changes.
 - [Applets under kernl](../concepts/applets-under-kernl.md) if you came here to test your own applet.
-- [Embed kernl core](../how-tos/embed-kernl-core.md) to run the core in your own page instead of `apps/web`.
+- [Build a shell with your own UX](./build-a-shell.md) to run kernl's kernel in your own page instead of `apps/web`.
 - [Deploy](../how-tos/deploy.md) to publish your own instance of the shell.

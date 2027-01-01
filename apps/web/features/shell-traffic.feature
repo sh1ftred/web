@@ -14,6 +14,11 @@ Feature: An applet's messages, as the inspector shows them
       | to-applet   | shell.init              |                    |       | shell → applet |
       | from-applet | shell.ready             |                    |       | applet → shell |
 
+  Scenario: a shell diagnostic does not change the inspected payload
+    When the inspector reads an Outbox reply with the shell detail "The firewall denied the Outbox query’s relay plan."
+    Then the inspector row is marked "error" with the note "policy denied"
+    And the inspector shows the shell detail "The firewall denied the Outbox query’s relay plan." separately from the reply
+
   Scenario Outline: what the guard did is a warning, except holding a hidden window's requests
     When the inspector reads a guard "<disposition>" for "<reason>" on "<op>" described as "<words>"
     Then the inspector row is marked "<mark>" with the note "<words>"
@@ -30,6 +35,36 @@ Feature: An applet's messages, as the inspector shows them
 
   Scenario: a message the guard let through is not a row
     Then the inspector shows nothing for a guard "pass"
+
+  Scenario: a burst of one message becomes one row with a count, not a page of the same line
+    When the inspector folds a "gamepad.state" message at 1 into a row, and then 42 more of them
+    Then the inspector row stands for 43 messages, the first at 1
+    And the inspector says "43 times, first at 00:00:00"
+
+  Scenario Outline: only the same thing said twice is a repeat
+    When the inspector folds a message whose "<field>" differs from the row before it
+    Then the inspector folds nothing
+
+    Examples:
+      | field     |
+      | direction |
+      | type      |
+      | channel   |
+
+  Scenario Outline: failures and guard events each keep their own row even when they look alike
+    When the inspector tries to fold two rows for "<kind>"
+    Then the inspector folds nothing
+
+    Examples:
+      | kind          |
+      | failed reply  |
+      | guard warning |
+      | held request  |
+
+  Scenario: an arrival after a pause starts a new group
+    When the inspector folds a "gamepad.state" message at 1 into a row, and then 42 more of them
+    And another message of that type arrives at 2044
+    Then the inspector folds nothing
 
   Scenario: errors and warnings are counted, and say so in a few words
     When the inspector counts marks "error,warning,,warning,error,error"

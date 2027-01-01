@@ -30,8 +30,8 @@ async function graceWrote(page: Page): Promise<Scene> {
   const hourAgo = Math.floor(Date.now() / 1000) - 3600;
   const mail = await mailbox(page, [await grace.write(account.pubkey, 'Do you still read these?', hourAgo)]);
   await page.goto(`${base}/app/`);
-  await page.getByRole('button', { name: 'Use', exact: true }).click();
-  await page.getByRole('button', { name: /^Messages/ }).click();
+  await page.getByRole('button', { name: /^Browser extension/ }).click();
+  await page.getByRole('button', { name: /^Messages, \d+ unread$/ }).click();
   await expect(page.locator('section.window')).toHaveAttribute('data-status', 'running');
   const applet = page.frameLocator('iframe[data-window-id]');
   // Nobody has a name for her here, so the conversation is listed under the start of her account id.
@@ -73,7 +73,7 @@ test('a reply to someone who wrote the older way is offered that way, and leaves
   expect(sent && (await grace.read(sent))).toBe('Yes, I do.');
   expect(mail.published.some((event) => event.kind === 1059)).toBe(false);
   await expect(said(applet, 'Yes, I do.')).toBeVisible();
-  // Opening, reading and answering stayed inside the strict guard's budget: it had nothing to report.
+  // Opening, reading and answering stayed inside the guard's budget: it had nothing to report.
   await expect(page.getByRole('button', { name: /^Guard/ })).toContainText('· 0');
   if (proofs) await page.screenshot({ path: `${proofs}/10-live-reply-sent.png` });
 });
@@ -102,12 +102,25 @@ test('a correspondent who published a profile is listed by name, not by account 
   const hourAgo = Math.floor(Date.now() / 1000) - 3600;
   await mailbox(page, [await grace.write(account.pubkey, 'Do you still read these?', hourAgo), grace.profile('Grace Hopper')]);
   await page.goto(`${base}/app/`);
-  await page.getByRole('button', { name: 'Use', exact: true }).click();
-  await page.getByRole('button', { name: /^Messages/ }).click();
+  await page.getByRole('button', { name: /^Browser extension/ }).click();
+  await page.getByRole('button', { name: /^Messages, \d+ unread$/ }).click();
   await expect(page.locator('section.window')).toHaveAttribute('data-status', 'running');
   const applet = page.frameLocator('iframe[data-window-id]');
   // The shell names the people in every conversation it lists for an applet (D-031).
   await applet.getByRole('button', { name: /Grace Hopper/ }).click();
   await expect(said(applet, 'Do you still read these?')).toBeVisible();
   await expect(applet.getByRole('button', { name: new RegExp(grace.pubkey.slice(0, 8)) })).toHaveCount(0);
+});
+
+test('an applet open in the live shell follows the shell\'s colours when they change', async ({ page }) => {
+  const { applet } = await graceWrote(page);
+  const surface = () => applet.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor);
+  const before = await surface();
+  // The header's switch, pressed as a person would. The real theme module publishes through the
+  // toolkit's runtime, and the applet repaints from the palette it is pushed; it is not reloaded (D-064).
+  await page.locator('[data-theme-toggle]').first().evaluate((button) => (button as HTMLElement).click());
+  await expect.poll(surface, { timeout: 5000 }).toBe('rgb(252, 250, 244)');
+  expect(before).not.toBe('rgb(252, 250, 244)');
+  await expect(said(applet, 'Do you still read these?')).toBeVisible();
+  if (proofs) await page.screenshot({ path: `${proofs}/11-live-theme-change.png` });
 });

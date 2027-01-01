@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { nip19 } from 'nostr-tools';
 import { expect, test } from './fixtures';
 import { fakeNetwork, generalRelays, installSignerExtension, signApplet } from './live-network';
 
@@ -89,12 +90,32 @@ test.describe('with one relay and one blob server down', () => {
   });
 });
 
+test('reopening a named applet from Recent keeps an exact event pointer pinned', async ({ page }) => {
+  const applet = signApplet({ servers: ['https://blobs.test'] });
+  await fakeNetwork(page, applet, { 'catalogue.test': 'holds', ...generalRelays('empty') }, { 'blobs.test': 'has' });
+  await signInFresh(page);
+
+  const pinned = nip19.neventEncode({ id: applet.event.id, relays: ['wss://catalogue.test'] });
+  const entered = `nostr:${pinned}`;
+  await lookUp(page, entered);
+  const launcher = page.getByRole('region', { name: 'Applets window' });
+  await launcher.getByRole('button', { name: 'Run' }).click();
+  await expect(page.frameLocator('iframe[data-window-id]').getByRole('heading', { name: 'Feed applet' })).toBeVisible();
+  const recent = await page.evaluate(() => JSON.parse(localStorage.getItem('kernl:recent:v1') ?? '[]'));
+  expect(recent).toMatchObject([{ address: entered, title: 'Feed applet' }]);
+
+  await page.getByRole('button', { name: 'Open an applet' }).click();
+  await launcher.getByRole('tab', { name: 'Recent' }).click();
+  await launcher.getByRole('listitem').filter({ hasText: 'Feed applet' }).getByRole('button', { name: 'Open' }).click();
+  await expect(launcher.getByRole('heading', { name: 'Feed applet' })).toBeVisible();
+});
+
 test('an account held by a signing extension looks an applet up and runs it', async ({ page }) => {
   const applet = signApplet({ servers: ['https://blobs.test'] });
   await fakeNetwork(page, applet, { 'catalogue.test': 'holds', ...generalRelays('empty') }, { 'blobs.test': 'has' });
   const extension = await installSignerExtension(page);
   await page.goto(`${base}/app/`);
-  await page.getByRole('button', { name: 'Use', exact: true }).click();
+  await page.getByRole('button', { name: /^Browser extension/ }).click();
   await expect(page.getByRole('button', { name: 'Open an applet' })).toBeVisible();
   expect(extension.calls.getPublicKey).toBeGreaterThan(0);
 
@@ -230,7 +251,7 @@ test('looking around needs no sign-in: a throwaway identity sees the real store 
   await expect(page.getByRole('heading', { name: /Remembered/ })).toHaveCount(0);
 });
 
-test('what the live shell ran is not listed in the offline preview, which could not open it', async ({ page }) => {
+test('what the live shell ran is not listed in the preview, which never reaches the network to open it', async ({ page }) => {
   const applet = signApplet({ servers: ['https://blobs.test'] });
   await fakeNetwork(page, applet, generalRelays('holds'), { 'blobs.test': 'has' });
   await page.goto(`${base}/app/`);
@@ -245,4 +266,19 @@ test('what the live shell ran is not listed in the offline preview, which could 
   await expect(page.getByRole('tab', { name: 'Recent' })).toHaveCount(0);
   await page.getByRole('tab', { name: 'Yours' }).click();
   await expect(page.getByText('Feed applet')).toHaveCount(0);
+});
+
+test('the person turns the guard off, and the live shell still has it off after a reload (D-086)', async ({ page }) => {
+  const applet = signApplet({ servers: ['https://blobs.test'] });
+  await fakeNetwork(page, applet, generalRelays('holds'), { 'blobs.test': 'has' });
+  await signInFresh(page);
+  const guard = page.getByRole('button', { name: /^Guard/ });
+  await expect(guard).toHaveText('Guard · balanced · 0');
+  await guard.click();
+  await page.getByRole('radio', { name: /^off/ }).check();
+  await expect(guard).toHaveText('Guard · off');
+  expect(await page.evaluate(() => localStorage.getItem('kernl:guard:v1'))).toBe('{"profile":"off"}');
+  await page.reload();
+  await page.getByRole('button', { name: 'Just look around' }).click();
+  await expect(page.getByRole('button', { name: /^Guard/ })).toHaveText('Guard · off');
 });

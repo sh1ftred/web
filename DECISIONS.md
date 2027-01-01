@@ -45,6 +45,8 @@ Format: `D-NNN · title` → Context, Decision, Consequences, Reversal cost.
 
 **Superseded in part by D-020.** A profile change now reinstalls the runtime rates of every open window and sets the runtime's unfocused multiplier and startup burst guard, so open windows no longer keep the rates they were mounted with.
 
+**Superseded in part by D-086.** A fresh shell starts in `balanced`, the person's choice is remembered, `off` is offered, and a host may define its own profiles or drop the guard.
+
 ## D-004 · Four packages, one app, one docs site
 
 **Context.** The repository needs a shape that lets docs, tests and publishing stay per-package without forcing the shell UI into a framework-free constraint.
@@ -138,6 +140,8 @@ Published packages have zero framework dependencies, matching kehto's rule. The 
 
 **Reversal cost.** Low; the preview is one module behind the contract.
 
+**Superseded in part by D-070.** The preview is the real kernel over `previewPreset`, not `preview-kernl.ts`, and the live shell no longer falls back to it. It stays a product feature.
+
 ## D-012 · Guard enforcement is layered: the runtime firewall refuses, kernl's guard refuses through it, quarantine stops the triggering message
 
 **Context.** kehto's bridge owns the `MessagePort` an applet speaks over, and exposes applet traffic to the host only through `ShellAdapter.onNappletMessage`. kehto's `dispatchEnvelope` calls that hook synchronously for each envelope, before it resolves the window's session and dispatches the envelope to the runtime, and ignores the hook's answer. The runtime then evaluates its own firewall, in the same synchronous call, before handing the envelope to a service. kernl cannot sit between the port and the runtime (D-001).
@@ -194,6 +198,8 @@ With both locks, the probe sees every creation route throw, the four bypass rout
 **Reversal.** Drop `appletInsertionLock`, `renderInsertionLockScript` and the insertion in `planMount` once kehto guards insertion as well as creation. Turn `nestedContextLock` off only by reversing opinion 3 in `SOUL.md`.
 
 **Update to D-014, 2026-11-04.** Until this date `@kernlize/guard` carried an attributed port of kehto's lock from kehto main (4d8a5693), which no release then carried: its own Trusted Types policy and factory pins (`renderFrameLockScript`), the byte scan (`appletMarkupHasFrame`, `assertAppletHasNoFrame`), and `TRUSTED_TYPES_DIRECTIVES` spliced by `planMount` into the CSP meta kehto 0.29.0 rendered. `@kehto/shell` 0.30.0 ships the flag, so the port is replaced by kehto's released lock as above, and those exports and `AppletCsp.trustedTypes` are removed. Only the insertion lock remains kernl's.
+
+**Update to D-014, 2026-12-08.** The consequence above was wider than Angular: Svelte 5 calls `trustedTypes.createPolicy('svelte-trusted-html', …)` unguarded when its module loads, so under `trusted-types default` every applet built with it threw before it mounted and its window stayed blank. `@kehto/shell` 0.37.1 (kehto/web#559) keeps the directive and pins a stand-in `createPolicy` in the prelude: for any name but `default` it returns a frozen policy that runs the applet's callback and hands back a plain string, so the sink still passes through kehto's `default` policy and frame markup is still refused. kernl moves to that release and changes nothing of its own. An applet that registers its own `default` policy still fails, and the sealed-network probe now registers a policy by Svelte's name, requires it to succeed, and requires frame markup returned through it to be refused.
 
 ## D-015 · Messaging backends are built on the account signer
 
@@ -391,6 +397,8 @@ NZB, Soulseek and mail stay hand-off. Running them inside kernl needs something 
 
 **Superseded in part by D-037.** `@kehto/acl` 0.20.6 maps `intent.deliver` to `intent:read`, so delivery goes through the runtime's `sendToEligibleNapplet` instead of the bound port.
 
+**Superseded in part by D-070.** The preview's store lists the samples `@kernlize/applet-samples` signs at build time, read from relays that live in the page.
+
 ## D-027 · Messages are an applet; the user orders the providers, and the shell asks before a reply leaves another way
 
 **Context.** The shell drew conversations itself, in a panel that read the messaging composite directly, while SOUL opinion 5 says every provider is exposed through the same Direct Messenger interface that applets use. The panel also asked the user to pick a provider for every new conversation and kept a single "default" beside an unordered list. NAP-DM (`napplet/naps` PR #74) puts the choice of transport in the runtime and says a runtime with several implementations MUST NOT weaken privacy silently, without policy or consent. Two things followed from keeping conversations per provider: someone who writes through one provider while the user's first choice is another gets an answer they may never see, and nothing told the user. An applet that speaks NAP-DM cannot be opened in the live shell without a published, signed manifest, and the shell's own messages must not depend on a catalogue relay answering.
@@ -456,7 +464,7 @@ NZB, Soulseek and mail stay hand-off. Running them inside kernl needs something 
 - A Web Lock guards the database. A second tab does not wait for it: `open` rejects `unavailable:locked` and that tab uses IndexedDB.
 - `attachEventCache(store, cache)` writes through `persistEventsToCache` and gives loaders a `cacheRequest` that marks what it returns as from the cache and resolves nothing when the cache fails. A cache is an accelerator, never identity: events read from it go through the store like any other.
 
-**Consequences.** `@kernlize/core` gains `@sqlite.org/sqlite-wasm` (pinned, since its versions are pre-release-shaped) and `applesauce-sqlite`, whose helpers import only `applesauce-core`. The worker is its own build entry, emitted beside the chunk that starts it by URL, and the build fails if it is not. Recovery discards the damaged cache's contents, which relays can serve again; nothing in the cache is the only copy of anything. Two tabs cache in two places. IndexedDB queries narrow by one index and filter the rest in memory, so a broad filter over a large IndexedDB cache reads more than sqlite would. Wiring the cache into `createKernl` is a separate change.
+**Consequences.** `@kernlize/core` gains `@sqlite.org/sqlite-wasm` (pinned, since its versions are pre-release-shaped) and `applesauce-sqlite`, whose helpers import only `applesauce-core`. The worker is its own build entry, emitted beside the chunk that starts it by URL, and the build fails if it is not. Recovery discards the damaged cache's contents, which relays can serve again; nothing in the cache is the only copy of anything. Two tabs cache in two places. IndexedDB queries narrow by one index and filter the rest in memory, so a broad filter over a large IndexedDB cache reads more than sqlite would. The cache module wires it into `createKernl`; the separate Outbox cache is described in D-069.
 
 **Reversal cost.** Low. The cache is additive behind one contract; dropping an adapter from `defaultWebCacheAdapters` changes the order, and not attaching a cache returns the shell to memory only.
 
@@ -513,7 +521,7 @@ NZB, Soulseek and mail stay hand-off. Running them inside kernl needs something 
 
 - **A release is whatever `main` carries that a registry does not have.** `release.yml` runs on every push to `main`. Its first job, `scripts/check-unpublished.mjs`, asks npm and JSR for each public package's versions; the rest of the workflow runs when a registry lacks one. Merging the Version Packages PR is what makes a version missing, so merging it is the release. A `v*` tag or a manual run publishes without asking. A registry that cannot be asked fails the job; an outage never reads as "nothing to publish".
 - **The npm job chooses its credential.** It writes `.npmrc` itself: with the `NPM_TOKEN` secret, a token line, for a package's first version; without it, no token, and npm exchanges the job's OIDC token with the trusted publisher. The log says which it used.
-- **A last job asks again.** After both publishers report success, the registries are asked once more; a version still missing fails the run. Both publishers skip versions that exist, so the next push to `main` finishes whatever a failed run left.
+- **A last job asks again.** After both publishers report success, the final check gives the registries time to list the new versions. It retries missing versions once a minute up to ten times, then fails the run if any are still missing. A registry error fails the check immediately. Both publishers skip versions that exist, so the next push to `main` finishes whatever a failed run left.
 
 **Consequences.** Releasing needs no action beyond merging. Every push to `main` costs two registry lookups, and a push that follows a merge of the version PR costs the full validation again (CI ran it on the PR, but against the branch, not the merge). The first publish of each npm package needs the token secret set once and deleted once the trusted publishers exist; the how-to records the order. `check-unpublished` is also the local answer to "what would a release publish now".
 
@@ -643,7 +651,7 @@ NZB, Soulseek and mail stay hand-off. Running them inside kernl needs something 
 - **Offered only where it can work.** The domain is offered when the page has `RTCPeerConnection` (or the host passes `directConnections.createPeer`). An applet's frame has none of its own (security posture rule 16); the connection is the shell's.
 - **Relays and helpers are the host's, unless the person chooses (D-043).** `directConnections.relays`, else the `super` tier. `directConnections.iceServers` is empty by default, so only people who can reach each other's devices connect; a host that runs or trusts STUN or TURN servers names them, and the prompt lists them. An applet names neither.
 - **Bounds, as Paja's:** four sessions a window, eight peers a session, reliable ordered JSON of at most 16 KiB a message. A session hears at most 32 signals a second, a peer at most 240 messages or 512 KiB a second, and a peer that never connects is let go after 45 seconds.
-- **Differences from Paja.** No account-signed profile. A pinned version's rooms are its own: kernl keys rooms by the catalogue id, and a snapshot's does not name the applet it pins. The session result carries no `ordered` or `maxPayloadBytes`, which `@napplet/core` 0.41 does not define.
+- **Differences from Paja.** No account-signed profile. A pinned version's rooms are its own: kernl keys rooms by the catalogue id, and a snapshot's does not name the applet it pins. The session result carries no `ordered` or `maxPayloadBytes`, which `@napplet/core` 0.41 did not define; 0.45 defines both as optional, and carrying them is a separate change.
 
 **Consequences.** Room applets run. They meet the same rooms in Paja only when both shells introduce people through the same servers: kernl defaults to its general servers and Paja to what its operator configured, so by default they do not. The person decides each session knowing what the other side learns. Without ICE servers, people on different networks usually do not connect; that is the host's choice to change. What applets send each other is beyond the guard, which the prompt says; the grant and the per-session question are what bound it.
 
@@ -870,7 +878,7 @@ This amends D-006 and D-031 for the shell only.
 - **The rules ask only about links.** `defaultFirewallRules` allows everything and asks about `link.open`. The grants layer already decided which domains an applet holds, and the ACL stays restrictive, which under `permissions` is a ceiling no answer exceeds; asking again for each domain would bury the one question no grant describes. A link leaves the shell, so it asks every time: the question offers only "open" and "don't open", and nothing is kept. NAP-LINK leaves prompting to shell policy.
 - **The person can change the rules.** `kernl.firewall.setRule` sets allow, ask or deny for everything, a domain or one request, for every applet or one, kept under `kernl:firewall-rules:v1`. Rules follow an applet across versions; answers stay tied to the exact code. A damaged rules document falls back to the shipped rules, and damaged answers refuse every start until cleared.
 - **Admission happens in `plan`.** `kernl.plan` opens the session, asks the firewall for every domain the grants leave the applet, and narrows the plan's environment to what was admitted, so no code runs with a domain the firewall refused. Required domains refuse the start when refused (`denied:firewall`); others are left out. `mount` checks the admission still stands (`denied:admission-expired`). At most 16 plans may wait unmounted.
-- **Taking an answer back stops the window.** kehto ends the work an answer covered; kernl removes the frame, with reason `firewall`, as it does for a narrowed grant (D-038). Tightening a rule takes back the answers the old rule gave.
+- **Taking an answer back stops the window.** kehto ends the work an answer covered; kernl removes the frame, with reason `firewall`, as it does for a narrowed grant (D-038). Tightening a rule ends the work the old rule let start (D-085).
 - **Rate limiting is `@kehto/rate-limit`, twice.** `@kernlize/guard`'s focus firewall is `createFocusRateLimiter` over `evaluateRateLimit`, one budget per operation class. `createRuntimeRateLimiter` hands the same budgets to the runtime as `permissions.rateLimiter`, and `onRateLimit` feeds the guard log. Questions have kehto's suggested budget, twelve a minute (`flood:prompts`). The legacy subpath, `legacyFirewall`, `onFirewallEvent` and `kernl:firewall:v1` are gone.
 - **The services meet kehto's planning contracts.** Messages and social actions plan onto the shell's relay tiers as bare origins, since the applet never chooses them. The uploader plans the first file server. The planned outbox publish keeps the any-relay policy (D-028). A download's first origin is put to the firewall. The host's link opener is told a link was already approved, so the person is not asked twice.
 
@@ -1006,6 +1014,8 @@ The composition files become the kernel's composition and the preset; they hold 
 
 **Reversal cost.** Low now: one entry, two SOUL passages and eleven features. It rises with each phase that moves code behind the module host.
 
+**Superseded in part by D-086.** The guard pipeline and the guard's profile left the floor: the person sets the limits, off included, and a host may offer its own profiles or build without a guard. When a shell has a guard, no module removes it or moves a message past it. Question 1 is answered that way.
+
 ## D-062 · Modules are composed once, through a context that holds no signer
 
 **Context.** D-061 made every opinion outside the kernel a module. #70 asks for the contract, a module host in `createKernl`, and the first two modules, theme and social, with nothing a current caller uses changing. kehto offers `theme` natively, whether or not a service answers it. The social actions signed with the account's signer directly, after the consent gate. Profiles and people, which the social actions need, are not modules yet.
@@ -1047,3 +1057,474 @@ The composition files become the kernel's composition and the preset; they hold 
 **Consequences.** A source must be one the `resource` service can fetch. The source is fetched whole before it plays, through the HTTP bridge's 10 MB cap and kehto's 20 second read, so a longer video is refused; playing while fetching needs a streaming backend upstream. Live streams and Nostr references are not supported. Escape does not close a video's window. An applet whose window is hidden cannot start a new session until it is shown. kehto's backend reports a later `paused` or progress state without the reason, so an applet should act on the transition that carries it. The browser's media keys follow kehto's choice of session, the one that last started playing, which can differ from the player's current session after one ends.
 
 **Reversal cost.** Low. The policy is three modules in core (`kernl-media`, `steering`, `kept`), the settings one record, and the player three components.
+
+## D-064 · A theme change is published by the theme module, and the shell follows the page
+
+**Context.** NAP-THEME has two directions: an applet asks `theme.get` when it opens, and the shell pushes `theme.changed` whenever the palette changes. kernl answered the first and never sent the second. `createKernlServices` built kehto's theme service and kept only its handler, so the bundle's `publishTheme` was dropped; the hosted shell read the page's tokens once at `onMount` and passed that one palette into `createKernl`, so switching the header's colour scheme repainted the page and left every open applet on the colours it was opened with. `docs/roadmap.md` and `docs/alpha-status.md` both recorded the gap.
+
+**Decision.**
+
+- **The publish belongs to the theme module.** `themeModule` keeps kehto's service bundle and exposes `kernl.theme.publish(theme)`. The domain is a module (D-062), so the one thing that may answer `theme` is also the one thing that may announce a change to it; the kernel gains no new member.
+- **One publish does both.** The module calls the service's own `publishTheme`, so the theme a later `theme.get` is answered with and the one that was pushed are the same value, and the broadcast is kehto's: an applet hears it only if its frozen environment offers `theme` and it holds `theme:read`, which the baseline gives every applet.
+- **The hosted shell follows the page.** `apps/web` names `kernlModules({ theme, eventCache })` itself instead of leaving the default list: the default list loads the same module, but only a shell that names its modules has `kernl.theme` in its type (D-062), and a shell that names them hands the event cache to them too, because `createKernl` then reads neither option. `followShellTheme` reads `--bg-raised`, `--ink` and `--accent` again when the `data-theme` attribute changes or the system's colour-scheme preference flips, and publishes only when the three colours say something different from the palette applets were last given, starting with the one the shell was started with, so a switch made while the shell was still starting is told as soon as it is up. An applet is told when it opens, by the theme it is answered with; the watcher covers the ones already open.
+- **The preview publishes over its ports.** The preview has no kehto runtime for the service to broadcast through, so `createPreviewPorts` hands the same service an `onBroadcast` that posts the envelope to each bound applet whose ports include `theme`. Both modes therefore offer the shell the same `theme.publish`, and the UI cannot tell which one it has.
+- **The domain's baseline is unchanged.** `theme` stays in `BASELINE_DOMAINS` and in `MESSAGE_COMPANION_DOMAINS`: colours cannot carry a message anywhere, so an applet that reads messages still follows the person's palette.
+
+**Consequences.** A shell that leaves the module out has no `kernl.theme`, and no applet is told anything; a host that names its own modules passes the theme to `themeModule` (D-062). An applet is told nothing until its `shell.ready` handshake has registered its environment, so a change made while it is still starting is only heard by its next `theme.get`. The watcher skips a palette that repeats, and a page that loses its tokens publishes nothing until they return.
+
+**Reversal cost.** Low. Deleting the api from `themeModule` and the watcher from `Shell.svelte` returns the shell to one palette per mount, and the preview's `theme` member is a one-line deletion.
+
+## D-065 · A module may hold the active signer; consent is the applets' guarantee
+
+**Context.** D-062 handed modules no signer: they signed through `sign(windowId, template)`, which passes the consent gate. Moving the mailboxes into a module (#71) showed the gap. Saving the person's relay list from settings is a write the host starts, not an applet. It has no window, so the gate, which names an applet in every question, refuses it, and today kernl.run signs it with the account's signer without a prompt, because the person's own click is the request. A module's api, such as `kernl.mailboxes.save()`, can be called by any host code, so the kernel cannot tell that click from code. The owner decided which rule holds.
+
+**Decision.**
+
+- **A module may hold the active signer.** `KernelContext.signer()` is the active identity's signer, or none for a read-only or signed-out session. Since #102 it is the active account, which is itself a signer and queues requests, as a remote signer needs. A module is code the host chose to load, trusted as the host is. The key stays inside the applesauce signer; key custody (D-061) is unchanged.
+- **Consent is the guarantee for applets.** A write an applet asked for goes through `sign(windowId, template)` and the consent gate, whatever module serves it, as it did. A module that signs an applet's write with `signer()` instead breaks that guarantee; that is a rule for module authors, as staying on the napplet track is (D-061).
+- **`find(id)`.** The context also gives `find(id)`, another module's api or nothing, so a module can use one that a host may leave out. The mailboxes use it for the directory's suggestions.
+
+This changes D-062's "the context holds no signer" and the composability plan's "modules must not get a raw signer".
+
+**Consequences.** The mailboxes save and, next, the file servers' save sign as kernl.run signs them today: on the person's click, without a prompt. A host that loads a module it does not trust gives that module the person's signature. The floor features are unchanged: they cover applets' writes.
+
+**Reversal cost.** Low while few modules use `signer()`: each would route its writes through a host-started consent question instead.
+
+
+## D-066 · The kernel has its own entry, and a provider with a heavy library is its own import
+
+**Context.** #72 asks that a shell composed with `messagingModule({ providers: [privateDm()] })` alone not bundle the ratchet or group libraries. Neither `nostr-double-ratchet` nor `@internet-privacy/marmot-ts` declares itself free of side effects, so a bundler keeps any file that imports one once a host reaches that file. `createKernl` falls back to `kernlModules()`, which lists all four providers, and the trap-8 rule keeps that fallback: `createKernl({ host })` returns the shell it always did. Tree-shaking cannot help while the default list is reachable from the root entry.
+
+**Decision.**
+
+- **`createKernel(options)` composes the kernel and the modules named, and nothing else.** `createKernl` wraps it with kernl's own list when the host names none.
+- **`@kernlize/core/kernel` is everything but `createKernl`, `kernlModules` and the ratchet and group providers.** A host that names its own modules imports from there.
+- **A provider with a heavy library is its own entry.** `ratchet()` is `@kernlize/core/messaging/ratchet` and `groups()` is `@kernlize/core/messaging/groups`. The root entry still exports everything, for hosts on kernl's own list.
+- **It is checked on the built packages.** `features/bundling.feature` bundles a host from `dist` and looks for each library among the bundle's inputs.
+
+**Consequences.** A host on the root `createKernl` still bundles both libraries, as kernl.run does. Splitting the core into packages (#75) can make the kernel the package and the default list another; this entry is the step that needs no package split.
+
+**Reversal cost.** Low: the entries are additive, and the root exports are unchanged apart from `createKernel` and the new providers.
+
+## D-067 · Typed asks: the kernel decides what is asked, the host draws it
+
+*The prompt callbacks were removed in #106, after the minor that shipped `asks`.*
+
+**Context.** #73. `KernlHost` was a flat bag of callbacks whose prompts were kernl's own shapes. `presentConsent` alone carried five different questions: a write that replaces the person's record, kehto's consent request, an upload, a download program's action, and a direct session. A host could not tell them apart except by reading the wording. A host that wanted its own UX had to reimplement kernl's prompts or accept their shape.
+
+**Decision.** The owner settled the four open questions as recommended.
+
+- **One kind per question.** The kinds are `sign.replace`, `upload.file`, `download.add`, `connection.direct`, `firewall.approve`, `intent.choose-handler`, `messaging.choose-reply` and `settings.present`. kehto's consent request with an event is a `sign.replace`.
+- **Every ask carries facts and `defaultText`.** The facts are structured, and `defaultText` is kernl's own wording. A host registers one renderer per kind in `KernlHost.asks` and may reword.
+- **A kind nobody draws gets its refusal, never an allow.** A renderer that throws or rejects gets the same refusal. Two kinds keep what a host without them always got:
+  - `messaging.choose-reply`: the provider order picks.
+  - `settings.present`: the `config` domain is not offered (D-036).
+  The firewall and the handler chooser keep kehto's own refusal when nothing draws them.
+- **An answer is bound to its ask.** The kernel holds the answer callback, so a renderer cannot answer for another window. An answer that arrives once the asking window has closed, or runs another applet, is discarded as the refusal.
+- **Only the firewall's question is timed out** (D-056).
+- **No ask carries the shell's own secrets**, the passwords and keys of services it signs in to for the person (D-052). `settings.present` is the one kind that carries values an applet marked secret: they are the applet's own, and its form must show them to edit them, masked as the host table says.
+- **A module asks through `KernelContext.ask`, and only the kinds it declares in `KernlModule.asks`.** The prompt callbacks leave `KernelContext.host`, and `canAsk(kind)` says whether the host draws a kind.
+- **The prompt callbacks stay for one minor.** An adapter registers them as renderers, and a renderer in `asks` wins over the callback it replaces. #73 closes when kernl.run draws through `asks`; a follow-up issue removes the callbacks after the next minor.
+
+**Consequences.** A host can compose kernl with its own UX and never miss a question, because a question it does not draw is refused. `presentConsent` became optional. Functions that took a host with `presentConsent` or `presentApproval` (`createSigningConsent`, `createConsentHandler`, `askUploadConsent`, `createFirewallPermissions`) take either a host or an ask channel. Custom kinds that a module adds are not part of this entry; a module raises only the kernel's kinds.
+
+**Reversal cost.** Moderate once the callbacks are removed, because hosts will have moved to `asks`. Before that, low.
+
+## D-068 · The kernel, its modules and kernl's preset are packages of their own
+
+**Context.** D-004 shipped four packages, with `@kernlize/core` composing everything. Phases 1 to 6 of #68 turned every opinion into a module and added `@kernlize/ui-model`. Even so, a host that wants only the kernel still installs and bundles kernl's whole module list, and the preview is a second implementation of the shell, so it can drift from the real one. #75 asks for the split.
+
+**Decision.**
+
+- **The layout:**
+  - `@kernlize/kernel` is the floor: the applesauce trio, the guard pipeline, the firewall, grants, signing consent, secrets, the media player (D-063), applet resolve, plan and mount, the module host, and the ask channel.
+  - `@kernlize/modules` has one subpath per module.
+  - `@kernlize/preset` holds `kernlPreset` and `previewPreset`.
+  - `@kernlize/core` re-exports kernel and preset for one minor, then goes.
+  - `@kernlize/guard`, `@kernlize/messaging`, `@kernlize/bridges` and `@kernlize/ui-model` are unchanged.
+- **The layering, enforced by `check-dependency-rules.mjs`:** the kernel imports no module; a module imports the kernel and only the modules it `requires`; nothing published imports the preset.
+- **The order, as the owner chose:**
+  1. Cut the kernel side's edges to module code.
+  2. Carve out the packages, with kernl.run running on `kernlPreset`.
+  3. Add the layering rules.
+  4. Make `previewPreset` replace the hand-written preview.
+- **The new packages stay private** until each has been created on JSR, linked to the repository, and published to npm once. A last PR makes them public.
+
+This supersedes D-004's package list.
+
+**Consequences.** A host installs the floor and only the opinions it wants. kernl.run's preview and live shell share one implementation. Every module change names the package it touches.
+
+**Reversal cost.** High once published. Before the flip to public, moderate: the packages are internal.
+
+## D-069 · Approved Outbox reads can replay shared public tree observations
+
+**Superseded by D-091.**
+
+**Context.** The shell event cache (D-030) accelerates replaceable lookups and the catalogue. An Outbox read has a different authority: kehto plans the relays for an applet and runs the read only after approval (D-056). The event alone does not tell the shell which relay supplied it. kehto’s planned Outbox query attaches the plan’s relay URLs, not the relay that actually supplied each event. Replaying the shell’s event cache or persisting those query hints would erase that distinction.
+
+**Decision.** When the cache module has an opener, the Outbox service keeps a separate, bounded cache of verified tree events observed on a small allowlist of public relays. Public observations are shared across applets and shell identities. Each read still requires its own approval, matching filters and an observed source relay in its plan. Replay never invents relay hints. Drafts and events from other relays do not enter this cache. Applets read deletion events from relays and decide how to apply them; the cache neither stores deletions nor hides their targets.
+
+A subscription replays before opening its approved relays and suppresses duplicate deliveries unless a live event adds a relay hint. A one-shot query still waits for the relay result and preserves its status, but merges in matching cached events. Per-filter limits select the newest matching events from the merged set before the overall query limit is applied. One-shot query results do not populate the cache. Closing or revoking a subscription also retires pending replay. There is no new applet capability or wire format.
+
+**Web backing.** Saving a single synchronous `sessionStorage` blob left much of the in-memory cache behind on reload. The web shell now stores records incrementally in IndexedDB, with one event body and its observed relays per tab. Only the namespace ID lives in `sessionStorage`; a Web Lock prevents an open tab and its duplicate from using the same namespace. The store shares a 100 MiB budget across namespaces, measured in UTF-8 serialized record bytes. Eviction and accounting run in the write transaction: evict the least recently observed events when a write would exceed the budget, not when they reach a certain age. Replay does not change eviction order.
+
+**Consequences.** Applets can keep using `outbox.subscribe` and `outbox.query` unchanged. A subscription can render before its relays respond; a view that waits for a one-shot query before subscribing still waits. Persistent replay gets up to 250 ms, and storage failure falls back to bounded page memory. A reload can reuse the new cache in the same tab; independent tabs share the budget but cannot replay each other's observations. The old web event blob is not imported. This is not an offline archive: the browser can clear the data and the relays are still asked on every read.
+
+**Reversal cost.** Low. Remove the optional Outbox cache wiring; the kehto router and the D-030 cache still work independently.
+
+## D-070 · The preview runs `previewPreset`, and the hand-written fake is gone
+
+**Context.** D-011 made the preview a product feature, built as `preview-kernl.ts`: a second implementation of the `Kernl` contract, with its own samples, messaging, mailboxes, intents and firewall. Every kernel or module change had to be made twice, and the preview drifted from the live shell: it had no runtime to refuse a request before dispatch, and it reported `ratchet` and `group` unavailable. D-068's fourth step replaces it with `previewPreset` (#136).
+
+**Decision.**
+
+- **`?preview=1` runs `createKernl` over `previewPreset`.** The real kernel and kernl's own modules run over applesauce's pool, dialling relays that live in the page. The samples are the ones `@kernlize/applet-samples` signs at build time, served by hash for the kernel to verify. Ada and Grace have already written through `private` and `legacy`, and answer each send after 900 ms. `ratchet` and `group` run their real backends over the page's relays. Download programs' checks are answered; web pages, blobs and tool searches are refused as `unavailable:preview`. Magnet links go to an in-page client that reaches nobody (`offline-torrent.ts`).
+- **What would leave the page is left out.** The preview offers no `upload`, since every file server is on the network, and no `webrtc`, since a peer connection reaches STUN and TURN servers. It also offers no keyboard shortcuts, which the preview has always hidden (D-054).
+- **No fallback.** When the core cannot be loaded or composed, `boot` rejects and the page says "The shell could not start." with the reason; it no longer opens the preview in the live shell's place.
+- **The fake is deleted.** `apps/web/src/shell/preview-*.ts` goes, with its feature specs in `apps/web/features/`, the `preview:` address form and the `unavailable:preview-offline` reason. `preview-preset.feature` and `boot-preview.test.ts` cover the preview now.
+
+The preview keeps its storage under the `preview:` prefix, apart from the live shell's.
+
+**Consequences.** A kernel or module change reaches the preview with no second edit: consent, the guard and the firewall are the live shell's own code. What stands in for the network is still scripted: the correspondents, the download programs' checks and the in-page download client. The preview loads the kernel, the preset and the samples on demand, as the live shell loads its own. A live shell that cannot start shows an error instead of a working preview. The preview's store and the walkthroughs that use it follow `applets/samples`.
+
+**Reversal cost.** Moderate. The fake and its specs are in history, but would have to catch up with every module change made since.
+
+## D-071 · Stacks are read as published lists, and opening one opens every applet it names
+
+**Context.** AppStore ships NIP-51 app curation sets: kind `30267`, one per `(pubkey, d)`, whose `a` tags name napplet manifests (`35129:<pubkey>:<d>` or `15129:<pubkey>:`). Its UI is the only way to read them today, and a stack is only useful if a shell can open it. The sets carry no artifact, no permission and no identity of their own — they are a list of references, like a bookmark list.
+
+**Decision.**
+
+- **Read-only and reference-only.** The optional `stacksModule()` provides `kernl.stacks`, which lists the sets whose `a` tags name napplet manifests. Nothing in a stack grants anything: every applet in one is resolved, verified and planned exactly as if it had been pasted into the launcher, and the firewall still asks per applet. The shell does not write a stack (D-056's consent gate would be the seam if it ever does).
+- **The applet relays, then the public relays.** Stacks are read from `stackRelays(tiers)` — the `apps` tier then `super`, as the catalogue does — because that is where the people who publish applets write. Following the reader's contact list instead would show nothing on a fresh identity.
+- **One stack per `(publisher, d)`, newest wins.** Sets are addressable, so relays hold every version. A set republished with no applet in it is how AppStore deletes a stack — napplet shells refuse NIP-09 deletions — so an empty set is not listed. The `d` is otherwise plain data: `napplets`, the identifier the Recommend button writes, has no special meaning here.
+- **A name is `title`, then `name`, then the `d`.** AppStore reads both tags; live sets use either, and an untitled one should still be nameable in a list. Both are trimmed, so a blank tag falls through.
+- **Relay hints travel, identity does not.** An `a` tag's third element becomes the pointer's relay hints when the applet is resolved, and nothing more; identity comes from the verified manifest.
+- **Opening a stack opens every applet in it.** One that is gone or unreachable is skipped and counted, so the others still open; the person is told how many were missed. An applet already running is brought forward rather than opened twice, so a stack naming it twice, or a second press of **Open all**, does not stack windows. Planning stays sequential: each applet's admission and any first-run question is answered before the next is planned. The permission question is asked once for the whole stack (D-072).
+
+**Consequences.** A stack from a stranger is listed like any other — the shell does not model follows yet — and its applets still have to pass verification, so a stack cannot smuggle in an applet someone else signed. The `apps` and `super` tiers are now read for a second kind. The stack's signature is checked before its title and list are shown under a publisher's name. That signature does not vouch for any member's bytes.
+
+**Reversal cost.** Low. `packages/modules/src/stacks` is two modules behind one `Kernl.stacks` member; dropping the launcher tab leaves them unused but harmless.
+
+
+## D-072 · A stack's permissions are asked for once, as one table of domains
+
+**Context.** The shell's per-applet review writes an applet's grants when the person presses **Run**: what it requires is switched on, what it may use is left off, and the firewall admits the applet afterwards. A stack opens several applets at once, so opening one applet-by-applet would mean a review screen per applet, each asking about the same domains in turn — and skipping the reviews, as D-071 first did, left every applet in a stack with no grants at all, because nothing had written them.
+
+**Decision.**
+
+- **One screen, one row per permission.** Opening a stack resolves and verifies its applets first, plans none of them, and then shows a single table: each row is a domain, and each row names every applet in the stack that asked for it, marking the ones that cannot start without it (`Notes (needed)`). Rows are grouped exactly as the per-applet list groups them — the unsafe combination first, then required, optional, and anything else the row list offers — by collecting each verified applet’s own `grantGroups` rows. An unsafe override is always a separate question from an ordinary grant.
+- **A switch is for the whole stack, and each applet keeps its own answer.** Turning a row on writes that domain only for the applets that asked for it, through each applet's own `grantsToApply`; a domain one applet needs is never written for another that never asked. Turning it off takes it back from the applets that hold it.
+- **What already stands stays.** A row with different answers starts mixed. Confirming it unchanged preserves each applet’s grants and seal overrides; explicitly switching it changes only the unlocked applets in that question (D-060). The messages seal is applied per applet, as before, so the unsafe group is the stack's applets' own.
+- **Then plan, sequentially, and open.** Grants are written before the first `plan`, because planning is where the firewall admits an applet to the domains it holds. Each applet is planned in turn, so its admission and any first-run question is settled before the next applet is planned.
+- **Same words everywhere.** The review is the launcher's `StackReview`, sharing `GrantList` with the per-applet screen, so a domain reads the same whether one applet or five are asking.
+
+**Consequences.** A stack cannot open applets with no permissions any more, which was a real defect: the first version wrote no grants, so every applet from a stack started with only the baseline domains. The combined table is also the only place a person can switch an optional domain on for several applets in one press — a deliberate widening of what the per-applet screen offers, one press at a time.
+
+**Reversal cost.** Low. `apps/web/src/shell/stack-grants.ts` is one module over `@kernlize/ui-model`; falling back to per-applet reviews means calling `AppletReview` in a loop in `Launcher.svelte`.
+
+
+## D-073 · Installing a stack installs every applet in it, and opens only the ones it marks
+
+**Context.** A stack such as Rocket Stack holds seven applets that work together: one entry point and six that answer when it asks. Opening all seven at once was the only thing the launcher could do, which is both wrong for the person's screen and useless — most of those applets exist to answer an intent, not to be looked at.
+
+**Decision.**
+
+- **Install and open are separate acts, and the stack does both differently.** Every applet a stack names is resolved, verified and **installed** — recorded in the installed set with its routing contracts, so another applet can hand it work — and only the ones the person ticked are **planned**, which is what opens a window.
+- **The publisher marks the entry points.** A `start` tag per coordinate (`['start', '35129:<pubkey>:<d>']`, `STACK_START_TAG`) names the applets a stack opens by default. AppStore, Hive and other NIP-51 readers ignore unknown tags, so the stack still reads as a plain list for them, and the `a` tags remain the only statement of what it holds: a `start` naming no member is ignored, never promoted. Markers are matched on `kind:pubkey:identifier`, so a member carrying a relay hint still matches.
+- **The launcher ticks the entry points and opens nothing else.** A stack with no `start` tag ticks every member, because its publisher said nothing; a stack with tags ticks only the marked ones, and the person can tick more in the list.
+- **The button says what it opens and what it installs.** Opening a stack always installs all of it, so a bare `Open 1` hides six installs. The card reads `Open 1 · install 6` — and `Open all 7` when everything is ticked, `Install all 7` when nothing is — with the same statement as its accessible name (`Open 1 of the 7 in Rocket Stack, installing the other 6`). A separate **Install all 7** button resolves and installs the whole stack and opens nothing, and every applet in the expanded list carries its own **Open** and **Install**, so a single support applet can be taken without the rest. An install-only action keeps its button text during lookup; only a stack lookup with applets selected to open says `Opening…`. The words live in `apps/web/src/shell/stack-words.ts` so the button and its label cannot drift apart.
+- **A person's ticks win over the publisher's.** The list is where the choice is made, per stack, and it lasts as long as the launcher is open; nothing is stored, because the answer is about this opening, not a setting.
+- **Grants are asked for what is opened, not for what is installed** (D-072 amended). The combined table covers the ticked applets only. An applet installed and never opened carries no grants until it runs.
+- **Each applet in the list can be opened or installed on its own.** Opening goes through the ordinary single-applet review, so its grants are its own question; installing records the verified applet and opens nothing.
+
+**Consequences.** Opening a stack of seven now opens one window and installs six, and the six are reachable from **Yours** and by intent. Nothing runs in the background: NAP-INTENT addresses a window, so an installed applet is dormant until something asks it for work (and then it opens visibly, D-074). The `start` tag is kernl-read only — no other client will honour it, which is the cost of not overloading `a` order.
+
+**Reversal cost.** Low. Ignoring `start` tags puts the launcher back to ticking everything; the install/open split is two calls in one place.
+
+## D-074 · An applet woken by a request opens visibly, with its existing grants
+
+**Context.** Installing a stack records its support applets without running them. Another applet may later request a handler that has never been opened.
+
+**Decision.** Resolve and verify the handler, plan it with its existing grants and open a normal window. Neither installation nor another applet's request authorizes new grants. An updated artifact has its own identity and does not inherit the old artifact's grants.
+
+**Consequences.** A handler without the receiving grant cannot take a request. The shell reports that failure; the person can open the handler through the review to grant what it needs, then retry.
+
+**Reversal cost.** A different policy must still ask the person before writing grants for the verified handler.
+
+**Superseded by D-087.**
+
+## D-075 · Controllers reach an applet through the shell, live only in the window being used
+
+**Context.** NAP-GAMEPAD ([napplet/naps PR #130](https://github.com/napplet/naps/pull/130)) defines `window.napplet.gamepad`: `getGamepads()`, `available`, `focused` and `onChange()`, backed by pushed `gamepad.state` snapshots. A controller is a device at the person's desk, not an applet's, and the native API is a shared one: read directly, every frame on the page sees the same presses, so two applets running side by side both react. The proposal's isolation guarantee only holds if the runtime denies the native API, which kernl has always done (security posture rule 4, `denyNappletControllerAccess`). kehto 0.35 ships both halves: `@kehto/services` exports `createGamepadService` and `browserGamepadOptions`, `@kehto/runtime` dispatches the `gamepad` domain, and the prelude builds `napplet.gamepad` from the environment it is handed. `@napplet/core` 0.41 publishes the wire types.
+
+**Decision.**
+
+- **The domain is served, the frame stays denied.** The default `gamepadModule` registers `createGamepadService` under `gamepad` (`createControllerService`), so the frame never gains the native API and the applet never needs it. The rule 4 policy is untouched; it is the precondition, not a competing choice.
+- **One focus source, shared with the rest of the shell.** The input owner is the window the guard pipeline reports as focused, which is where `getFocusContext` and the `keys` domain already read it (D-054), not whichever iframe the browser holds as `activeElement`. `browserGamepadOptions` supplies the reader, the frame pump and the focus, visibility and connection events; kernl replaces only `getFocusedWindow`.
+- **A grant admits the domain; the firewall authorizes the subscription.** The domain is advertised to an applet only when the person granted it, because `createEnvironmentResolver` narrows kehto's availability by the grants in force, and the prelude only builds what the environment names. It is not a baseline domain: a controller is a device, and a device is asked about. kehto's ACL has no capability for it, so `DOMAIN_CAPABILITIES.gamepad` is empty, like `webrtc` (D-042); `gamepad.subscribe` is a requirement kehto's approval coordinator sees, so the firewall's rules can ask about it or refuse it like any other request (D-056).
+- **Live values follow focus, and focus loss is immediate.** kehto's service pushes a complete slot list to every subscriber, marks `focused` only for the input owner, and neutralises every other subscriber's snapshot (zero axes, `timestamp` 0, no press), which is what the proposal requires and what stops one window's press from being replayed in another. A manager-reported focus change refreshes the service through `KernelContext.focusChanges$`, without waiting for a browser event or animation frame. A refresh also follows a page focus, visibility or connection event, so a window regaining focus gets the current sample, not a replay of presses it missed, and polling stops when nobody is subscribed.
+- **The domain is keyboard-shaped for the guard.** `gamepad.*` is classed `control` (`classifyEnvelope`), like `keys.*`: the envelopes are the person's own input, they carry nothing off the device, and an `unsubscribe` from a hidden window must reach the shell rather than wait to be released.
+- **`gamepad` is a companion domain.** Controller input cannot carry what an applet read to anywhere, so it stays in force for an applet that holds messages (`MESSAGE_COMPANION_DOMAINS`, D-046), as `keys` already does.
+- **The host can take it away.** Leaving out the module or passing `offer: false` to `gamepadModule` composes no service, and no service means `buildShellCapabilities` never lists the domain. Where the page has no `navigator.getGamepads`, the same is true without anyone asking.
+
+**Consequences.** Haptics, raw HID and remapping remain out of scope, as the proposal has them. The prelude subscribes as soon as it builds the API, so an applet that reads controllers holds a subscription for its lifetime; the shell stops the reader when the window ends. A pad that the browser reports under a non-standard mapping is passed through as the browser gives it, so a game should check `mapping` before assuming a layout. kehto's service still supports the older host-only delivery and warns `[FW-GAMEPAD-LEGACY-001]` when the runtime offers no approval step; kernl always configures `permissions`, so the warning is unreachable here. Firefox and Safari were not verified for the proposal, and this decision inherits that.
+
+**Reversal cost.** Low. The domain is one module (`gamepad/controllers.ts`), one line in the service registry, one entry in `DOMAIN_CAPABILITIES` and one in `MESSAGE_COMPANION_DOMAINS`. Removing the registration withdraws the domain; rule 4 keeps the frames denied either way.
+
+## D-076 · Stacked shows one window without closing the rest
+
+**Context.** Main and stack keeps several windows visible. Stacked is for working in one applet at a time without losing the others' state, including when an applet asks the shell to open something in an existing handler.
+
+**Decision.** Register `stacked` after `master-stack`. The layout fills the desktop with the front window; `singleWindow` tells the manager to report the rest as minimised to the shell and hidden to the guard. That visibility is derived, not written over the person's minimise choices. The dock and accepted intents both use the existing focus path, so bringing a handler forward hides the caller without unmounting either frame. An intent brings its handler forward by default or with `focus: true`. With `focus: false`, a reused handler stays where it is and a new handler opens behind the existing windows without taking focus. A connected handler can receive the request without becoming visible. A fresh hidden handler cannot finish its handshake until shown; delivery can expire while it waits. The chooser, guard and recipient checks are unchanged. A stopped applet's window can still be brought forward for its shell controls, but its applet never gets focus.
+
+**Reversal cost.** Remove the registry entry; a remembered `stacked` id falls back to the default layout.
+
+## D-077 · The store lists whatever its scroll displays
+
+**Context.** The store's query was fixed in code: applet manifests and their withdrawals from the applet relays. A person who wants a different store, such as only applets from people they follow or only one topic, had no way to ask for it short of a new shell. NIP-5C scrolls (nostr-protocol/nips PR #2281) are small wasm programs, published as kind 1227, that build requests from typed parameters through host imports, read what comes back through handles, and `display` the events they keep. Given the same parameters and the same answers they make the same requests: the host gives them no clock, randomness or network of their own.
+
+**Decision.** The store runs on a scroll, the way the spec runs one, and does not reduce scrolls to a filter box.
+- **The scroll asks; kernl answers.** `kernl.scrolls.run` answers each request cache first over the shell's pool, through the guard and the relay tiers, and ends it at EOSE. The store keeps only the displayed events that are applet manifests or withdrawals, checks their signatures, and lists the newest of each as before. A scroll can only point at events it was given; it cannot add or change one. Capturing only the filters a scroll builds was rejected: it breaks every scroll with more than one step, such as reading a follow list first, and those are why a program beats a filter.
+- **The built-in reproduces the old query.** `scrolls/store` makes the two requests the store made (`{kinds:[35129,15129],limit:500}`, and the withdrawals by `#k`) and adds no relays, so they go to the same apps and super tiers. A test pins that, against the bytes the shell ships.
+- **Relays follow the spec's heuristics, and add to kernl's.** A request that names relays goes there, at most eight. Otherwise it goes to the relays kernl would use for it, plus the write relays of its `authors` and the read relays of its `#p` keys (NIP-65), for at most 20 keys.
+- **Scrolls run sealed off.** In the browser each run is a fresh module Worker with no relay of its own; a call that works past 5 s, a run past 30 s (each request ends at 15 s, so one slow relay cannot use up the run), memory past 16 MB, 64 open requests or 100 000 handles stop it, and the store says which. The on-thread engine, for tests and servers, cannot interrupt a call and says so (`canInterrupt: false`).
+- **Where the spec is unclear, kernl reads its normative sentences.** Numbers and length prefixes are little-endian, as the numbers convention says, although the worked string example reads big-endian and one published scroll reads a big-endian handle with no presence byte. A module exporting `_initialize` (TinyGo's reactor mode) has it called before `run`. The spec has no list parameter type, so the store's `publishers` is one comma-separated string, and no completion signal, so a run is done when it holds no open request.
+
+**Consequences.** Without the scrolls module the catalog still lists with its own query, so a host that leaves scrolls out keeps a store. A scroll's output kinds cannot be declared, so a scroll that displays notes lists nothing and says so rather than being refused up front. Applets cannot run or supply scrolls: no NAP covers it. The gaps found are listed in `docs/concepts/scrolls.md`.
+
+**Reversal cost.** Low. The catalog module's scroll path is one function (`streamScrollListing`); dropping `scrollsModule` from the preset returns the store to its query.
+
+## D-078 · A swapped scroll is a pointer to one event, and never falls back
+
+**Context.** Swapping the store's scroll at runtime needs a choice that survives reloads, cannot change under the person, and fails visibly.
+
+**Decision.** Each use of a scroll is a slot (`store` is the first), persisted per device under `kernl:scrolls:slots:v1` as either the built-in or one published scroll's event id, pubkey, name and relays. Kind 1227 is a regular event, so the bytes behind an id never change: a publisher's new version is a new id the person chooses again. A scroll fits a slot when every required parameter is one the slot fills by name; for the store that is `me`, `limit` and `publishers`. The swap is confirmed after a dry run that answers every request empty and shows the first requests the scroll makes. When the chosen scroll cannot be found, is not a scroll, or stops, the store says so and offers the built-in; it does not quietly list with another scroll. Where scrolls are looked for is the scrolls module's own list (`kernl:scrolls:lookup:v1`), with a switch, on by default, that adds a scroll publisher's outbox when one is looked up by address; it is not a kernel relay tier, so the kernel's tiers are unchanged. The handler chooser lists from the same `store` slot as the store, so the applets offered for a request are the applets the person chose to see; switching back to the built-in widens both.
+
+**Reversal cost.** Low. A slot is one stored value; resetting it is `kernl.scrolls.slots.reset('store')`.
+
+## D-079 · The shell asks for a profile the way an applet does
+
+**Context.** An author's name in the store should show who they are. The shell could draw its own profile card, but the person may already have chosen an applet that opens profiles, and NAP-INTENT has no request the runtime sends on its own behalf.
+
+**Decision.** An author's name in the store's listings opens their page in the store: a short profile and their applets, with **View profile**. That button, and the name in a review or in **Info**, send `napplet:profile/open` with `{ pubkey }` through the same router an applet's `intent.invoke` reaches (`kernl.intents.open`), so the person's default takes it, or they choose one, or pick one from the store. The handler hears `SHELL_SENDER`, `nip5d:35129:<zero key>:shell`, as the sender: shaped as a built-in catalogue id so it cannot be an applet's. The chooser names no asking applet ("Open a profile with which applet?"). The shell's own requests go one at a time, since the router keeps one open request per sender. The shell draws no full profile of its own; the store's short one is for finding their applets.
+
+**Reversal cost.** Low. Profile requests go through one function in `Desktop.svelte`.
+
+## D-080 · Wallets and passkeys are identities, and the sign-in list orders itself
+
+**Context.** Many people arrive with a crypto wallet or with nothing at all, not with a signing extension. A wallet's own Ethereum signatures cannot sign events here: the wallets expose ECDSA over their own message framing, and events need BIP-340 Schnorr over the event id, so the wallet must hold a key for this protocol itself. Some do: OneKey and OKX inject a provider with the browser-extension shape under their own names, and a MetaMask Snap can derive a key from the wallet's seed (`snap_getBip32Entropy` at `m/44'/1237'/0'/0/0`, the NIP-06 path) and sign inside MetaMask. A passkey whose authenticator supports the WebAuthn PRF extension returns the same secret for the same salt every time, which can seed a key without a wallet or a password. A fixed sign-in list cannot put any of these first for the people they suit.
+
+**Decision.**
+
+- **Wallet identities hold no key.** `OneKeyIdentity` and `OkxIdentity` sign through `window.$onekey.nostr` and `window.okxwallet.nostr`, looked up on every call; they offer only the encryption the wallet offers, so OneKey (no `nip44`) is shown as unable to encrypt by the messaging providers that need it (D-015). `SnapIdentity` calls `wallet_invokeSnap` with `getPublicKey`, `signEvent`, `nip04.encrypt`/`nip04.decrypt` and `nip44.encrypt`/`nip44.decrypt`, the browser-extension shapes; that is the whole contract a Snap must meet. MetaMask is found by EIP-6963 announcement (`io.metamask` or `io.metamask.flask`), never through `window.ethereum`, which other wallets claim. Every key and event a wallet returns is checked; an event is rebuilt from its fields before its signature is verified, so a cached "verified" mark on the wallet's object cannot pass a forgery.
+- **A passkey identity is derived, never stored.** The passkey is asked for its PRF secret with the fixed salt `sha256("kernl passkey identity v1")`; HKDF-SHA256 stretches it to 48 bytes, which are reduced onto the curve without bias. What is remembered is the credential id and the public key. A remembered passkey identity restores locked, unlocks only from the person's click, and refuses a passkey whose key is not its own. A passkey belongs to the site's domain, so the identity is the same on kernl.run and on nothing else, and a shell served from a bare IP address cannot offer passkeys at all, because WebAuthn refuses an IP address as the site.
+- **A locked identity is not left active.** On boot, an active identity that still needs its password or passkey is set inactive and waits among the remembered identities, where signing in unlocks it. It used to open the desktop with an identity that could not sign.
+- **The list orders itself.** `detectSignIn` reads the page once, without a prompt, within 300 ms; the list is drawn after it settles, so rows never move under the pointer. A signing extension (one that is not OneKey's or OKX's provider under the generic name) means the person has an identity: the extension leads, then the remote signer, then any wallet. A wallet without an extension puts the wallets first, then a passkey and looking around. Nothing at all puts a passkey first, then looking around. The extension always stays in the list, disabled with a link when absent; a wallet or a passkey that cannot be used waits behind "Other sign-in options", linked to its download page when missing or outdated and to an explanation when it cannot sign this way. Every option is the same row, with emphasis for the likely choice instead of separate groups.
+- **MetaMask waits for a Snap.** No published Snap holds identities this way. A build names one with `PUBLIC_KERNL_IDENTITY_SNAP`; without one, MetaMask is listed as not ready and is never a live button. A Snap that derives keys needs MetaMask's allowlist before the release build installs it; until then only Flask can.
+
+**Consequences.** Wallet users sign in with the wallet they have, and newcomers with a passkey and no password. The remembered form of every new type names the wallet or the passkey only. A passkey that is deleted, or that does not sync to a new device, takes its identity with it; there is no recovery. OKX's provider is only offered when it has `signEvent`. No real OneKey, OKX or MetaMask extension runs in the test suite; their providers are stood in for, and the passkey path runs against Chromium's virtual authenticator with PRF.
+
+**Reversal cost.** Medium. The identity types are registered in `createKernlAccounts` and remembered by type; removing one strands identities people saved with it. The ordering is one function, `planSignIn`.
+
+## D-081 · Notifications: a kernel sink, a module that fills it, and one path for every notice
+
+**Context.** NAP-NOTIFY is a floor domain (D-061), answered by kehto's `createNotifyService` with one hook wired: `present` became a toast through `KernlHost.notify`. kernl's own notices went the same way, from five places, as a title and a tone. The person could not see what they had missed, mute an applet, choose what pops up or reaches the system, or be asked when an applet requests permission. A host could not change any of it without replacing the floor.
+
+**Decision.** The owner approved the mockups and this architecture on 2026-11-30.
+
+- **The kernel keeps `notify` and hands presentation to a sink.** The kernel still parses the wire, attributes each notification to its window's verified applet (title, a key that follows the applet across versions, the exact hash, and whether it is sealed), bounds the text and withdraws a window's notifications when it closes, as NAP-NOTIFY requires. Everything after that goes to a `NotificationSink`, which one module may provide (`ModuleInstance.notifications`; a second is refused, `invalid:module-duplicate-sink:<id>`). With none, a legacy sink draws through `KernlHost.notify`, so a host without the module is unchanged. `notify` stays in `KERNEL_DOMAINS`.
+- **One path for kernl's own notices.** A kernel part, a module (`context.notify`) and the host (`kernl.notify`) raise a notice of a **declared kind**: `kernel.*` by the kernel, `<module id>.*` in `KernlModule.notices`, `shell.*` in `KernelOptions.notices`. An undeclared kind, or one outside its owner's prefix, is refused (`invalid:notice-undeclared:<kind>`, `invalid:notice-kind:<kind>`). Notices raised before the modules are composed are held, twenty at most. `KernelContext.host.notify` remains for one minor.
+- **A kind is the applet's channel, or a declared notice type.** It is what the person toggles beside each applet. An applet that names no channel uses `default`.
+- **`notificationsModule` fills the sink.** The person's policy is a pipeline of stages that only narrow: the applet's row and its kind's ticks may refuse (`permission denied`), and nothing after them may. Do not disturb, the focused window, the browser's permission and whether the page is visible narrow what is shown. A host may add stages, which are clipped to their input. An applet's channel cannot make itself loud: its kinds default to the list and a pop-up, never to outside kernl until the person allows that applet. Urgent breaks through do not disturb only for kernl's own kinds and allowed applets. Developer kinds start off.
+- **Permission is asked through a new kind, `notify.permission`** (D-067). The `notify` grant already allows quiet delivery. **Allow** adds outside kernl and is bound to the exact code, as a grant is; **Never** mutes the applet across versions; **Not now** or no answer keeps the quiet delivery and answers `granted: false`. The ask runs inside kehto's approval coordinator, so it is withdrawn at the firewall's deadline: the second timed-out ask kind after `firewall.approve`.
+- **The applet hears `dismissed` only when an item leaves the list.** kehto forgets an id once `notify.dismissed` is sent, so a pop-up that times out and an action that is taken leave the item clickable and say nothing.
+- **Nothing a notification says is written to storage.** The list is in memory; only preferences are kept, per identity, and the browser's own choices (layout, the banner, outside kernl) per browser. Damaged preferences hold every applet to the list until the person changes a setting. Outside kernl, a sealed applet's text is hidden unless the person shows it.
+- **The browser is asked only from a click**, through a `SystemNotifier` the host injects (`createWebNotifier(globalThis.Notification)` in kernl.run), and only while the page is hidden is anything sent to it.
+
+**Consequences.** `KernlModule`, `ModuleInstance`, `KernelContext`, `KernelOptions` and `Kernel` each gain a member; nothing is removed. The toasts become the module's pop-ups. kernl.run gains a bell, a list that opens as a dropdown or a drawer, a Settings section and a view of it inside the list.
+
+**Reversal cost.** Moderate. Removing the module returns kernl.run to toasts through the legacy sink; removing the sink means wiring kehto's hooks to the host again.
+
+## D-082 · A repeated message folds into the row it repeats, with a count
+
+**Context.** An applet that streams state, as a gamepad does, sends the same message hundreds of times; an applet that opens an outbox can receive a burst of events of the same type. D-058's log keeps 200 rows per window, so a stream of one message filled it and pushed out the failure the person had opened the panel to find. The counts kept going past the rows, which left a header saying "200 messages · 1 error" over a list with no error in it, and **Problems only** saying "No problems."
+
+**Decision.**
+
+- **The host defines a repeat.** `createTrafficLog(keep, fold?, lookback = 1)` tries the newest candidates within the configured lookback. It moves the first match to the front with the newest time and payload, keeping the id, count and time of the first occurrence. A merged row replaces a row instead of evicting another one.
+- **A burst can interleave requests, replies and guard events.** The shell checks up to 12 recent rows in the same window and matches unmarked messages with the same direction, type and channel, at most two seconds after the last occurrence. This folds a burst into a request group and a reply group without matching activity from much earlier. The payload is not a match key: it changes in a stream of state. Groups are ordered by their latest occurrence, not by the order of every message inside them.
+- **Problems stay separate.** Never fold a marked message or a guard event. Two failures with the same error code can carry different envelopes; both must remain inspectable. Opening a row snapshots its payload and its time until it is closed; the count keeps rising, and reopening shows the latest payload.
+- **The header counts all messages, not just retained rows.** Guard entries don't contribute to the message total; their warnings still count. With **Problems only** on, if all marked rows have aged out, the panel says "No problems among the messages kept" rather than contradicting the total.
+
+**Consequences.** A repeated stream or interleaved burst takes fewer of the 200 retained rows. Problem rows can still age out, and the header and Inspect button counts still cover the window's lifetime. The log shows representative payloads for unmarked repeats, not a complete request/reply trace.
+
+**Reversal cost.** Drop the fold and lookback arguments at the shell's call site to go back to one row per message.
+
+## D-083 · A link names relays, and the shell says which ones before it dials
+
+**Context.** NAP-LINK lets a shell choose the destination of a link, including inside itself, and a named applet's `naddr` carries relay hints written by the applet that sent it. Honouring those hints lets an applet holding only `link` steer which servers the shell contacts, before the person has seen anything; ignoring them makes an address that works when pasted into the launcher fail when clicked, because the applet's own relay is not in the `apps` tier.
+
+**Decision.** A link's hints are used and filtered: `wss:` only, no loopback, private, local or internal host, one spelling per relay (`appletLinkTarget`). The lookup prompt names the hosts it will ask, beside the address, so the person sees where their shell is about to connect before allowing it. A `nostr:` link that names no named applet — a profile, a note, another kind, an address with a query or fragment, text around the address — is answered `unsupported-scheme` before the firewall asks, rather than questioned about an applet the shell would then refuse. The manifest's own `server` hosts are not disclosed at that point: they come from the signed manifest the person is about to review, and the review names its publisher and artifact.
+
+**Consequences.** The hints an applet sends cannot reach a plain-text socket, the person's own machine or their local network, and the question a link raises says what it will dial. The hints are asked in the same round as the shell's `apps` tier, and the `super` tier follows when neither holds the manifest, so a hint the shell cannot reach cannot stop a lookup its own relays would answer. The firewall rule for `link.open` still decides whether the question is put at all: a person who allowed links from an applet lets the lookup happen without it, and still sees the review before the target runs.
+
+**Reversal cost.** Low. The filter is one function, `appletLinkTarget`; the refusal is one wrapper around kehto's link service. Dropping either changes no wire format.
+
+## D-084 · Everything on screen is reachable, and every e2e test checks it
+
+**Context.** The shell root is `position: fixed; overflow: hidden`, so whatever a surface pushes past the window is gone: a hidden box scrolls for scripts but not for a wheel, a trackpad or a keyboard. The sign-in screen grew with remembered identities and "Other sign-in options" and cut its own last rows off in an ordinary laptop window; the bar between 720px and about 1050px wide pushed the identity menu, and with it Settings and Sign out, past the right edge. Earlier fixes (the consent dialog's answers, the phone layout) each checked one surface, sideways only, so the next surface broke the same way. Playwright's own `click` and `toBeInViewport` scroll hidden boxes for the test, so they pass where a person is stuck.
+
+**Decision.** A person who cannot reach a control cannot use the shell, which breaks the first line of `SOUL.md`. So reachability is a gate, not a review note:
+
+- `clippedBoxes` in `tests/e2e/fixtures.ts` lists every box under the shell whose computed overflow is `hidden` or `clip` and whose content is taller or wider than it. Text cut with an ellipsis or a line clamp says it was cut and is excused; nothing else is.
+- Every e2e test runs it on the screen it ends on, as an automatic fixture. A spec that opens a new surface is checked without asking.
+- `reachable-live.spec.ts` walks the sign-in screen at its longest (a remembered identity, every option, each form open), the desktop, the applets window and every Settings section, at a short laptop, a tall narrow window, the width just above the phone layout, a phone and a small short screen. It reaches the far end of a long surface with the wheel, as a person does. A new surface joins the walk in the PR that adds it.
+- A surface is exactly as tall as the box it lives in and scrolls itself (`height`, not `min-height`, under the shell root). The bar folds workspace and service controls into its menu whenever the full row does not fit, not only below a fixed width. The launcher and open-window tabs stay together outside the menu and on the wordmark's row at every width; the strip shrinks and scrolls independently, so adding windows cannot push the controls off-screen or take a second row.
+- A bar that does not fit spends words before controls. The wordmark and the launcher's label give way first, so a crowded desktop keeps the launcher (named, drawn as its plus), the guard, the layout control and every service with the open-window tabs whole. Folding into Menu is the last step, taken only when the controls themselves no longer fit. The bar leaves each state only at a width that holds the wider one it returns to, so a window dragged across the two cannot make it flip.
+- Group tabs by the stack a window was opened from, not by applet title or installed membership. The stack name sits above the current member; the whole tab opens a list of open members to switch to. Closing the final member removes the group. This changes only the bar, not window placement or applet lifetime.
+
+**Consequences.** A clip fails the first test that ends on it, with the box and what sticks out of it named in the failure. A box that clips on purpose has to be a text clip or a box with no size; any other exception is a change to `clippedBoxes` with its reason, in review. A laptop too narrow for every service and a long name loses the wordmark and the launcher's words before it loses a control, and folds them into Menu only when even that is not enough, which costs one click to reach them and never loses one.
+
+**Reversal cost.** Low in code (one fixture, one spec), high in what it lets back in.
+
+## D-085 · kehto 0.31: rules give no answers, peers are endpoint ids, and a refused write is answered
+
+**Context.** `@kehto/runtime` 0.31 and `@kehto/services` 0.36 (kehto/web#513, #514, #481, #484, #467) change what kernl composes. Every services release on that line needs `@napplet/core` 0.42 or later, so kernl moves to the line kehto builds on, `@napplet/core` and `@napplet/nap` 0.45. A default-rule `allow` no longer writes a session grant: kehto reads the rules on every request, and `RuntimePermissions.rulesChanged()` ends the work admitted under old rules. NAP-INC peers are endpoint identifiers the runtime assigns to each live window (napplet/naps at `377bf939`), and a `d` tag target is `target not found`. Denials are answered on each NAP's own result wire. The firewall's caps (`maxRequirements`, `maxGrants`, `maxGrantsPerPrincipal`) become host policy, and a full grant table is `capacity`, not a denial. A closed WebRTC session is unknown, so nothing more is delivered for it (napplet/naps#59 at `fb4dd6f0`). A planned Outbox read settles at EOSE rather than its deadline.
+
+**Decision.**
+
+- **The firewall lists only the person's answers.** `FirewallDecision.byRule` is gone, with `FirewallRules.allows` and the retraction of rule-given grants that used it. `setRule` and `restoreDefaults` call `rulesChanged()`. A window whose start no longer holds is stopped with reason `firewall`, as before (D-056). A window that keeps its interfaces keeps running, and its next request is decided under the new rules: restoring `link.open` to `ask` makes the next link ask, it does not stop the applet.
+- **Caps stay at kehto's defaults** (128 requirements a request, 2048 grants, 512 an applet). `createFirewallPermissions` sets none of them; Outbox plans size themselves to the first. Admission already maps every outcome other than `denied` and `cancelled`, `capacity` included, to `unavailable:firewall`.
+- **A refused write is answered.** `firewall.feature` asks for a `relay.publish` and an `outbox.publish` through the real runtime, refuses or dismisses the question, and requires `ok: false` with a reason, and nothing published. kernl adds no wrapper of its own for this.
+- **INC is by endpoint id.** kernl never addressed a peer by `d` tag. `inc-endpoints.feature` mounts two windows of one applet and checks that the `sender` one learns is what reaches the other, and that the `d` tag does not.
+- **Two frame locks, one refusal.** `@kehto/shell` 0.36's nested-context lock now refuses a frame at the insertion routes kernl's own lock guards, so an applet sees kehto's error first. kernl's insertion lock stays: it covers routes and browsers kehto may not, and the sealed-network probe accepts either refusal while still requiring no child realm.
+- **Service advertisement.** The kernel merges module services into the registry before `createShellBridge`, so every one is advertised without `registerService`.
+
+**Consequences.** A host that read `byRule` to hide rule answers reads every decision as the person's. Any rule change, even one that loosens, closes every open applet's live operations and pending questions, which kehto re-decides under the new rules: a subscription an applet holds is closed and must be opened again. kernl's published packages accept `@napplet/core` up to 0.45; core, kernel and modules need 0.45.
+
+**Reversal cost.** Low: the firewall change is two calls, and the rest is kehto's.
+
+## D-086 · The person sets the guard, off included; a host chooses the profiles or drops the guard
+
+**Context.** D-003 booted every shell in `strict`, forgot the person's choice on every reload, and made the guard floor (D-061), so no host could build without it. Strict turned out too strict for most applets, a shell that forgets what the person chose overrules them on every visit, and a shell with little at stake (a kiosk, a game on a shared screen, a sign) could not use kernl without carrying limits nobody there wants. The only principal who matters is the person at the keyboard, and the guard's limits are a setting of theirs, not a guarantee the host owes them.
+
+**Decision.**
+
+- **The limits are the person's setting.** The guard panel offers every profile the host lists, then `off`. The choice is kept in the host's storage under `kernl:guard:v1` as `{"profile":"<id>"}` and is what the next boot starts in. A stored setting the host no longer offers, or one that cannot be read, is ignored. `off` sets the limits aside: the ingress guard, visibility gate, focus rate limiter and the runtime's budgets all pass, nothing is held or quarantined, and turning it off hands on what was held. A forwarded key's repeat and an early keymap are still handled, because they are the person's typing, not the guard's (D-054).
+- **A fresh shell starts in `balanced`.** Strict's numbers stay as they were; it is one choice away.
+- **Profiles are definitions a host may change.** `GuardProfileDefinition` is an id, a one-line summary and `GuardLimits`. `DEFAULT_GUARD_PROFILES` holds kernl's three, `scaleGuardLimits` builds one from another, and `defineGuardProfiles` refuses an empty list, a repeated id or a profile named `off`. `KernelOptions.guard` takes `{ profiles, initial }`: four or five profiles are as good as three, and `initial` is where a fresh shell starts (a profile id or `off`; `balanced` for kernl's three, else the host's first). A start not on offer refuses the shell, `invalid:guard-initial:<id>`, before anything is opened.
+- **A host may drop the guard.** `guard: false` builds the shell with no limits and `kernl.guard` is `null`; the web shell then shows no guard button or panel. The pipeline still runs, for the shortcut traffic and the focus it reports to the keys module and the media service.
+- **Off also stops counting questions.** The runtime charges a question the firewall would put to the person (`permission.prompt`) against the same limiter, so while off an applet's repeated questions are not cut short as `flood:prompts`. Each still waits for the person, one at a time, and the person can close the applet.
+- **Off cannot be hidden.** Every shell that has a guard offers `off`. A host that wants no off switch has the same choice the person has: no guard at all, or limits it can defend.
+- **What stays floor.** The sandbox and its zero-network CSP, both frame locks (D-014), artifact-hash identity, the restrictive ACL, the firewall's admission, consent before a destructive write, the seal, key custody and secrets out of logs. None of them is a guard limit, none changes with the setting, and the guard panel lists them as always on. `MitigationDescription.scope` says which is which.
+
+**Consequences.** `GuardProfile` is a string. `GuardFacade` gains `profiles`, `initial` and `setting`, its `config` is `null` while off, and `Kernel.guard` is nullable. `GuardPipeline.setProfile` is `setConfig(config | null)`, and its `profile$` moved to the facade. `describeMitigations` takes `null` for off. `KernelOptions.guard.profile` is now `initial`. Scenarios that count strict's limits say the person chose strict. The guard features run with a guard; `guard-setting.feature` covers the choice, its memory, host profiles and a shell without a guard.
+
+**Reversal cost.** Low in code: the setting is one module (`packages/kernel/src/guard/setting.ts`) and the pipeline's bypass is a null check per layer. Making the guard floor again would mean amending `SOUL.md`.
+
+## D-087 · A handler missing its receiving grant is reviewed before it opens
+
+**Context.** Installing a stack records its support applets without running them. Another applet may later request a handler that has never been opened. Under D-074, the handler opened with only existing grants, so the shell could not deliver the request if the person had not already granted the handler permission to receive it.
+
+**Decision.** When an accepted intent needs a new window, resolve and verify the handler and check that it still takes the requested convention. If it lacks the receiving grant, pause delivery and ask the person to review grants for that exact release. Only approval can write grants. On approval, mount under those grants and deliver the original request; on cancellation or source closure, drop the pending review. A handler that already has the receiving grant opens without this review. An updated artifact has its own identity and does not inherit the old artifact's grants.
+
+**Consequences.** A remembered handler choice does not grant permissions. The person can open a stack's entry point and use a support applet on demand without opening it separately and retrying the request.
+
+**Reversal cost.** Remove the pending grant review from the host opener and ask the person to open and grant the handler separately before retrying. Any replacement policy must still ask the person before writing grants for the verified handler.
+
+
+## D-088 · An Outbox read stops waiting for a relay list
+
+**Context.** kehto opens a planned subscription only after `planRead` resolves and the plan is approved, so the shell's `loadRelayLists` stands in front of every author-routed read: a filter or option naming an author sends the read through that author's NIP-65 write relays. kernl answers the lookup from `identity.getRelays`, which on an `EventStore` miss runs applesauce's address loader, and that loader gives each stage ten seconds. The owner of a tree problem whose kind 10002 is on one relay outside the lookup set, with another lookup relay answering 503, spent the whole budget and then fell back to the shell's own relays — where the event was all along. Nothing in the chain bounds that wait: kehto's planned subscribe starts no timer (only the unplanned `startSubscription` does), so a caller's own deadline was the only clock, and a view that allows eight seconds for a record never saw one.
+
+**Decision.** `loadRelayLists` asks every author at once and waits at most `OUTBOX_RELAY_LOOKUP_MS` (5 s) for each answer. A list that has not arrived or whose lookup failed is treated as no list, which is the same fallback the shell already applied to someone who has published none: read from, and publish to, the relays this shell writes to. A lookup that answers late still lands in the event store, so the next read plans correctly. The cap bounds *when* the shell stops waiting, never *where* it is willing to read; it is not a policy about which relays are acceptable.
+
+**Consequences.** An author-routed read opens within the budget even when discovery is slow, at the cost of reading from the shell's relays instead of the author's for that one read. The same cap applies to publish planning, which routes the signed-in person's own events: with a warm store their list is present and nothing changes, and with a cold one their notes go to the shell's write tier, which is where an author with no published list already publishes. The ten-second stage timeout stays as it is for profiles, follow lists and every other replaceable lookup; shortening it there would give up on lookups that have no caller deadline. Upstream gap: kehto's planned path could attach fallback and hint relays immediately and add discovered ones when they resolve, as its unplanned path does; that belongs in an issue rather than a local workaround.
+
+**Reversal cost.** Low. Raise the budget, or await `identity.getRelays` directly again; the router and the fallback behaviour are unchanged.
+
+## D-089 · How people sign in is a signer module: kernl's own, or sigport
+
+**Context.** kernl's sign-in (D-080) was one Svelte component that imported kernl's identity types, detection and planner directly. [sigport](https://sigport.dev) is that sign-in taken out of kernl for any app: the same adapters, planner, error codes and account `type` strings, behind a headless core. An implementer of a kernl shell should be able to sign in through either one, with no difference a person can see or feel. D-062 keeps signers and the account manager away from `KernlModule`, so this seam cannot be a kernel module.
+
+**Decision.**
+
+- **A signer module is a shell part.** `SignerModule` (`apps/web/src/shell/signers/contract.ts`) holds the identity types it restores (`accounts(storage, mode)`, handed to `createKernl` as `accounts`, the kernel's existing seam), how a restored identity is unlocked (`unlockOf`: `password`, `prompt` or nothing), and a session behind every row of the sign-in screen: the plan, one-click connects, passkeys, the remote signer's code and pairing, read-only, a new local identity, and unlocking. `kernlSigner` is the old behaviour, moved without change; `sigportSigner` runs sigport's adapters and planner.
+- **The screen is the shell's, unless the signer brings its own.** `SignIn.svelte` draws the same markup over whichever session it is given, so with `kernl` and `sigport` visual parity holds by construction. A signer may instead offer `screen(target, context, adopt)`: the shell mounts it inside its sign-in section and adopts each identity it hands back. `sigport-panel` uses this to draw sigport's own `<sigport-signin>`, skinned to kernl's screen (`sigport-skin.ts`) with sigport's options, kernl's words and `::part()` rules built on kernl's own custom properties, so both themes follow. Its session is the `sigport` signer's adapters, with two changes. The remote signer's pairing code names the screen's relays and checks none first, as kernl's does. The preview's code reaches no relay. Its account manager is the kernel's.
+- **The choice.** `?signer=` on the page, else `PUBLIC_KERNL_SIGNER` in the build, else `kernl`. A name the shell does not know is ignored. Each signer is its own chunk, so a shell carries only the one it uses.
+- **Identities carry over.** sigport's account manager keeps them under kernl's keys (`kernl:accounts:v1`) with sigport's classes for the same `type` strings, and its passkey adapter is given kernl's derivation. Identities made through either signer are restored, unlocked and signed with by the other.
+- **Where kernl reaches into sigport.** sigport's read-only adapter finds people with the shell's `people.locate`, which takes every case and an `nprofile`'s relays. OKX Wallet, which sigport dropped (sigport/sigport#15), is a sigport adapter over kernl's own `OkxIdentity`, so the row and its saved identities stay kernl's. Reason codes are put into the shell's words by the screen, as before; any code it does not know reads "That did not work."
+- **Proof.** `shell-signer.feature` checks that both signers list the same ways in, across eight browsers, and that identities and passkey keys carry over in both directions. `sign-in-options-live.spec.ts` runs every live sign-in test through both. `signer-parity-live.spec.ts` checks that every sign-in screen, light and dark and on a phone, is the same picture through `kernl` and through each sigport signer: text antialiasing varies from load to load, so each signer is loaded until a sigport picture matches a kernl one with no pixel apart. Through `sigport-panel`, the remote and refused screens already match. The other screens wait on sigport/sigport#31 and are marked as expected to differ, so a sigport release that closes a gap fails the test until its mark comes out. `reachable-live.spec.ts` walks the panel too, inside its shadow root. Identities kept by either signer, wallets and Snaps included, are restored by the other in the same saved form.
+
+**Consequences.** `boot` takes the signer and returns it in `Booted`. `Shell` restores a session with `signer.unlockOf` in place of the kernel's `needsUnlock`. `@sigport/core` comes from npm. applesauce-signers 7.3 and applesauce-relay 7.2 are now the single copies in the lockfile, which sigport needs.
+
+**Reversal cost.** Low. Deleting `signers/sigport.ts`, `sigport-panel.ts`, `sigport-skin.ts` and their loader entries leaves kernl's signer behind the same seam.
+
+## D-090 · Applets ask the person for files; shared files in this browser are an extra
+
+**Context.** NAP-FS ([napplet/naps PR #88](https://github.com/napplet/naps/pull/88) @ `bd1b9e9`) defines `window.napplet.fs`: virtual paths, range reads and writes, folders, moves, advisory watches and user-mediated pickers over a runtime-owned filesystem. kehto 0.36 ships the wire half: `createFsService` owns correlation, per-window watch ids, kehto's path syntax check and the approval step, and asks a host `FsBackend` for policy, persistence and pickers. Every browser can let a person pick a file and save one. Some also offer an origin-private file system (OPFS) that a page can write without asking the operating system, which is enough for applets to share files between themselves; it is not the person's disk.
+
+**Decision.**
+
+- **The domain is there wherever the module is.** `fsModule` always registers the `fs` service; domain presence is NAP-FS's availability signal, and the person's grant of the domain is what lets an applet use it. Nothing has to be switched on and no browser feature beyond a file input is needed.
+- **A picker is the browser's own.** `pickFile`, `pickFiles`, `pickDirectory` and `pickSaveFile` become a `fs.pick` ask (D-067), and the host's renderer opens the browser's picker. On kernl.run the applet's click still counts as the person's own gesture in the shell page, so the picker opens from that one click; the shell's dialog sits behind it with the applet, its capped hints and a Cancel, and is the way in where the browser wants a second click. The applet's description, accepted types and suggested name are text, never authority.
+- **What the person picked is read and written in place, under `/picked`.** The renderer hands what was picked to `kernl.fs.mount(windowId, mode, handles)`, which shows it to that window alone as `/picked/<name>` (a second pick of a name is `name (2)`; a device name is made safe to send back as a path segment) and returns the paths the ask is answered with. Nothing is copied. Permissions follow the picker: a file to open is `read`, a folder is `read` and `list`, a place to save is `read`, `write` and `create`. A file input hands over bytes with nowhere to write them back, so an applet that wants to change a file asks for a place to save. A pick lasts for its window's session and is forgotten when the window closes or its grant goes; NAP-FS makes no pick durable.
+- **Saving goes through the browser.** Where the browser has a save picker (`showSaveFilePicker`), its handle is mounted and the applet's writes land in the file the person chose. Elsewhere the person names the file in the shell's dialog, the applet writes into a file the shell holds (64 MiB at most), and once the writes settle the shell lists the file with a **Save** button, which downloads it as it stands then. Nothing downloads on its own, so a file written in several pieces is saved once and whole.
+- **Shared files are an extra, off until the person switches them on.** Where `canKeepFiles()` holds (OPFS and a page-side `createWritable`) Settings → Files offers one switch, kept under `kernl:fs:enabled:v1`. On, every applet with the domain also sees `/files`, one tree kept in this browser, so a file manager, an editor and a viewer work on the same files; `/files` advertises read, list, write, create, delete and watch, and the person's grant of the domain is the explicit runtime policy NAP-FS requires before overwrite, recursive removal and move in a shared mutable root. The switch takes effect at once in both directions: the backend reads it before every operation, so off hides `/files` (`not-found`) and ends every watch, while `/picked` and the pickers carry on.
+- **With shared files on, the picker asks which place.** The shell's dialog offers **This device** and **Shared files**. The first opens the browser's picker as above; the second browses `/files`, where the person can also add files from the device (copied in under a free name), and the answer is paths in `/files`.
+- **An answer is checked before the applet sees it.** Each path must be a pick of that window or, while shared files are on, an entry in `/files`, and must fit the picker's contract (one file, at least one file, one folder, one place to save). Anything else, or no renderer, is `cancelled`.
+- **One path policy.** Paths are NFC-normalised, compared by exact case and by segment, and refused with `invalid-path` for control or bidirectional formatting characters, empty, `.` or `..` segments and backslashes. A new name that differs from a sibling only by case is a `conflict`, so a store that folds case can never make two paths one entry. The visible root `/` holds the two roots and cannot be changed; anything else outside them, and a pick the window does not have, is `not-found`. Nothing moves between `/picked` and `/files`.
+- **Writes commit whole, one at a time.** Every mutation in a tree is serialised, so what kehto authorized still holds at commit, appends never interleave and a recursive removal sees a stable tree. A write goes through `createWritable`, which lands on `close` or not at all; a failed new file is removed. Bytes are canonical padded base64 or `invalid-data`. No revision is exposed, so `ifRevision` is `unsupported`; NAP-FS names no error for a malformed mode or offset, and kernl answers `unsupported` there too.
+- **Moves where the browser can.** In `/files` a handle's `move` is used where it exists; elsewhere a file is copied whole and the original removed, and a folder move is `unsupported`.
+- **Watches cover the shared files.** Every change kernl makes in `/files` goes through the backend, which tells each watcher about its path, its direct children, or every descendant when recursive, and a move both where it left and where it landed. Changes made in another tab are not reported; watch events are advisory in NAP-FS. A pick grants no `watch`.
+- **Limits.** A mebibyte per read or write, sixteen watches per window, and eight requests in flight, advertised in `info()`. Eight is the strict guard profile's ingress burst: `fs.*` is classed `generic`, and an envelope past the burst is dropped unanswered, so an applet that honours `maxInFlightRequests` always gets its result.
+
+**Consequences.** An applet can open and save files in every browser kernl runs in, and nothing about the device reaches it: not a path, not whether the browser has a save picker. The root does tell an applet where a pick came from (`/picked` or `/files`), which NAP-FS would rather a runtime did not reveal; the alternative is copying every pick into one tree, and the proposal's own examples use a `/picked` root. A picked folder comes from a file input, so it is read-only, an empty one cannot be picked, and a phone that hands over loose files instead is told it cannot pick a folder. Shared files live in this browser's storage for this origin: clearing site data erases them, another browser or device does not see them, and the browser may evict them under storage pressure unless the origin is persisted. Firefox and Safari 26 have the page-side writer; older Safari is told it cannot keep shared files, and its pickers still work. The preview composes no files module. The firewall's default allows every `fs` operation once the domain is granted, so a rule is how a person would narrow one applet. The shared root is also a channel between applets with different grants: what one applet that reads messages writes there, another that can reach the network can read. Writes are serialised within one tab, not across tabs.
+
+**Reversal cost.** Low. The domain is one module (`packages/modules/src/fs/`), one ask kind, one dialog and one Settings section; leaving the module out withdraws the domain, and shared files stay in OPFS until the origin's data is cleared.
+
+## D-091 · Outbox replay requires the same identity and an approved source relay
+
+**Context.** D-069 limited the events and relays eligible for Outbox replay but shared their observations across identities. A matching signature does not establish that a relay would serve the event to another identity. kehto 0.36 reports actual relay URLs on streaming results; its planned query hints still list the whole plan.
+
+**Decision.** Only signed profiles, notes, follows and the original public tree kinds, received on a live Outbox subscription from one of D-069’s public relays, may populate the cache. The REQ must be bound directly to a known relay instance, and that same instance must show no relay authentication attempt at delivery. Neither group membership nor the connection currently mapped to the URL identifies a group delivery. If the direct request cannot be bound, fall back to the ordinary live path without cache admission. Missing AUTH telemetry is not evidence. A relay-only search result must also match the locally checkable predicates of the same filter; unknown extensions cannot establish admission. Store each observation under the active identity at the start of the read and its observed relay. A replay still requires its own approved read, matching filters and an observed relay in its current plan. Do not warm the cache from query results unless a future kehto router supplies actual per-event source attribution. Queries still wait for their relays and merge eligible matches. Applet operations and the read limits from D-069 are unchanged.
+
+**Consequences.** An identity cannot replay another identity’s observations, even on the same approved relay. Gift wraps, private group messages, off-list relay events and observations on connections that have attempted authentication stay live-only. Anonymous sessions skip this cache. An identity change retires pending and open subscriptions. Browser records are keyed by tab, identity and event ID; unscoped records are discarded on upgrade. A custom backing that omits the identity still works as a host but those records never replay. Neither cache replay nor a cached source hint proves that a relay still serves an event today.
+
+**Reversal cost.** Low. The cache is optional and its records are not authoritative. Removing the acceleration leaves normal network reads, relay authorization and application wire messages unchanged. Restoring sharing across identities would require re-establishing the access boundary, not just changing a storage key.
+
+## D-092 · Every write is put to the person, and a routine one may be allowed for a while
+
+**Context.** The signing gate asked about destructive kinds only: `createSigningConsent` returned before the ask for anything `isDestructiveKind` did not name, so an applet granted `relay` or `outbox` could publish a note, a reaction or an encrypted message as the person with no prompt at all. The reasoning was prompt fatigue: a chat applet would ask for every message. The result was the wrong default. A routine kind is not a harmless kind: it is signed with the person's key, it cannot be taken back once relays have it, and nothing in the shell's words told them it would happen. A grant of `outbox` is shown as "posting to your network", which is exactly what it then did, silently.
+
+**Decision.**
+
+- **Every signature asks.** The gate no longer has a routine path: a write is put to the person whatever its kind. The ask's `facts.leaseChoicesMs` lists the lengths a timed answer may take, and is present only when a timed answer can cover the write, which is to say when it is not destructive.
+- **Three answers.** `SignAnswer` is `'once'`, `{ leaseMs }` or `'deny'`, replacing the boolean. `'once'` signs this write, `'deny'` rejects with `denied:consent`, and `{ leaseMs }` signs it and leases the window's routine writes for that long — one of the lengths the ask offered (`SIGNING_LEASE_CHOICES_MS`: five minutes, ten minutes, an hour or a day; a host may set its own with `KernelOptions.leaseChoicesMs`, or `leaseChoicesMs` on `createSigningConsent`, duplicates and non-positive or non-finite values dropped and sorted shortest first). Only an allow allows: an answer that is neither `'once'` nor a lease the ask offered is a refusal, so a host that answers the old boolean cannot accidentally allow a write.
+- **A lease is the window's.** It is kept in memory, keyed by `windowId`, and never persisted. It ends when it expires, when the account changes (`forgetAll`), or when the window is revoked or closed (`forget(windowId)` from `onNappletRevoked`), so an approval is never spent by a window that has gone or on a key that has changed.
+- **A lease never covers a destructive write.** Every replaceable, addressable, deletion and vanish kind is asked about every time, with the diff against the current version, and its ask carries no `leaseChoicesMs`. A timed answer to one offers no length to pick and is refused.
+- **The shell draws the choices, and says what they cover.** The web shell's consent dialog offers **Allow for 5 minutes**, **Allow for 10 minutes**, **Allow for 1 hour** and **Allow for 1 day** when `facts.leaseChoicesMs` is present, says a timed answer also covers the applet's other routine writes until it runs out, words each length from its milliseconds, and answers per kind: `SignAnswer` for signing, yes or no for the three other consent kinds it shares a queue with.
+
+**Consequences.** An applet that publishes a note now waits for the person, and an applet that publishes many may be allowed for five minutes, ten minutes, an hour or a day at a time; a chat applet that sends through the `dm` domain is unaffected, because the shell's own messaging backends sign for it and never passed this gate. `sign.replace`'s answer is a breaking change for every host that draws it, as is `ASK_REFUSALS['sign.replace']` now being `'deny'`: both are minor on 0.x. The lease is per window rather than per applet, so a second window asks again; that is the conservative side of the trade and can be widened without changing the ask. A relay publish whose authorization the firewall cancels still leaves the applet with no answer at all, because kehto's runtime drops the rejection (`void authorizeRelay`) — unchanged here, and worth an upstream report.
+
+**Reversal cost.** Low. One early return in `createSigningConsent`, the lease map beside it, one ask field and the dialog's choices.
+
+## D-093 · A controller drives the shell as well as the focused applet
+
+**Context.** The `gamepad` domain (D-075) serves controllers to a granted applet, and live readings only to the window the window manager reports as focused. That left the shell itself unreachable by pad: the launcher, the shell's panels, the windows and the dialogs could only be driven by a pointer or a keyboard, so a person holding a controller could not leave the applet they were in. The native API is denied to every frame (security posture rule 4), so if the shell navigates with a pad, it does so from the page's own reader — the one the `gamepad` service already owns.
+
+**Decision.**
+
+- **Shell navigation is a focus state, not a mode flag.** The pad belongs to the shell whenever no applet window holds focus — `focusedId === null`, a shell panel such as the launcher, or a dialog holding the keyboard — and to the focused applet otherwise. Entering is `windows.blur()`, the same state the wallpaper's pointer down produces, and every applet receives the neutral snapshot because `getFocusedWindow` already returns `null`; leaving is `windows.focus(id)` on whatever the person selects.
+- **One reserved trigger, on both sides.** The Guide button (standard-mapping button 16), or Select and Start held together for 300 ms, toggles shell navigation from an applet and back. A gamepad is polled, not evented: the shell cannot know an applet ignored a press, so the trigger is reserved rather than a fall-through, and no per-applet opt-out exists — the person can always get out, as with `Escape` in kehto's reserved keys. Start alone is never the launcher while Select is down.
+- **The applet's snapshot never carries the trigger.** `createControllerService` wraps the page's `readGamepads` so a standard-mapping slot delivers the Guide button as resting, and Select and Start as resting while both are pressed. Pads in another mapping are passed through as the browser gives them; the shell does not read them either.
+- **In shell mode the pad presses keys the shell already knows.** A/D-pad and the left stick step DOM focus through the controls the keyboard already reaches (D-084), wrapping at either end, scoped to the open dialog while one is open; A clicks the focused control; B is Escape; Start is `Alt+/`, the launcher; LB and RB focus the previous or next window in the bar. Dismiss and launcher go through `runShortcut`, so a pad acts exactly as the keyboard does, dialog rules included.
+- **A direction repeats the way a held key does.** The first press moves focus at once, a held direction after 400 ms and every 120 ms thereafter; buttons fire on their edge only. The state machine (`createShellPadReader`) is pure and framework-free, in `@kernlize/modules/gamepad`, and reads only the first connected pad in the standard mapping.
+- **The pad's reader runs only while a pad is connected.** A pump schedules an animation frame per tick while `navigator.getGamepads` reports a connected pad and stops the frame when none does; the browser's `gamepadconnected` and `gamepaddisconnected` events wake it again. It starts with the shell, after boot, and stops with the shell.
+- **No grant is involved.** The reader is the shell's own page; driving the shell's own controls with it needs no applet permission, and it works with no applet holding `gamepad`.
+- **The shell shows its ring while the pad is the last input.** `data-pad-input` on the shell root styles `:focus` like `:focus-visible`, because a programmatic focus after a pad press does not satisfy the browser's keyboard heuristic; the next pointerdown or keydown removes it.
+
+**Consequences.** A person can open the launcher, walk the shell's controls, close a dialog, switch windows and hand the pad back to an applet without touching a mouse. A running game receives the neutral snapshot when the shell takes the pad and does not see the reserved trigger at all, so the game cannot bind it. A game that reads Start to pause sees a single Start press — the chord takes over only when Select is held with it — and state after the shell takes over. A pad in a non-standard mapping drives neither the shell nor, through the mask, loses any button. The shell's own copy of the window list for LB/RB is the bar's list, opening order rather than stacking order. The mode is visible while the pad is the last input: an accent edge around the desktop marks shell navigation, and the focused control wears the ring a keyboard would show. Haptics, remapping and per-applet reserved-button choices remain out of scope, as in D-075.
+
+**Reversal cost.** Low. One pure module (`shell-pad.ts`), three shell modules (`pad-focus.ts`, `pad-commands.ts`, `pad-pump.ts`), one helper in `windows.ts`, the mask wrapper in `controllers.ts` and the wiring in `Shell.svelte`.

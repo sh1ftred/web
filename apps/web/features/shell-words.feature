@@ -24,233 +24,6 @@ Feature: Shell words
     And the shell text "Sign in to your account" names the protocol
     And the shell text "Remembered accounts" names the protocol
 
-  Scenario Outline: grant domains read as plain words, with the contract beside them
-    Then the shell calls the domain "<domain>" "<label>"
-    And the shell writes the contract of "<domain>" as "<contract>"
-
-    Examples:
-      | domain   | label                    | contract |
-      | identity | your identity            | IDENTITY |
-      | relay    | network                  | RELAY    |
-      | outbox   | posting to your network  | OUTBOX   |
-      | resource | web fetches              | RESOURCE |
-      | common   | social actions           | COMMON   |
-      | zap      | another capability       | ZAP      |
-      | toString | another capability       | TOSTRING |
-
-
-  Scenario: required domains are on and fixed, optional ones are off and free, and each has its group
-    Given an applet that requires "identity, relay" and may use "notify, theme"
-    And the shell baseline is "theme"
-    And the shell can offer "identity, relay, notify"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain   | label           | on  | locked | note        |
-      | required | identity | your identity   | yes | yes    |             |
-      | required | relay    | network         | yes | yes    |             |
-      | optional | notify   | notifications   | no  | no     |             |
-      | optional | theme    | your theme      | yes | yes    | always on   |
-
-  Scenario: what was granted before shows as on, and the required ones are on regardless
-    Given an applet that requires "identity" and may use "notify, relay"
-    And the shell can offer "identity, notify, relay"
-    And the applet was earlier granted "relay"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain   | label         | on  | locked | note |
-      | required | identity | your identity | yes | yes    |      |
-      | optional | notify   | notifications | no  | no     |      |
-      | optional | relay    | network       | yes | no     |      |
-
-  Scenario: a screen that does not force the required domains shows what is granted, and locks a required one once it is on
-    Given an applet that requires "identity, relay" and may use ""
-    And the shell can offer "identity, relay"
-    And the applet was earlier granted "relay"
-    When the shell groups the grants for a running applet
-    Then the grant groups are:
-      | group    | domain   | label         | on  | locked | note |
-      | required | identity | your identity | no  | no     |      |
-      | required | relay    | network       | yes | yes    |      |
-
-  Scenario: a domain this shell cannot offer is listed, off and fixed
-    Given an applet that requires "identity, outbox" and may use "config"
-    And the shell can offer "outbox"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain   | label                   | on  | locked | note                                          |
-      | required | identity | your identity           | no  | yes    | needed, and this shell cannot provide it      |
-      | required | outbox   | posting to your network | yes | yes    |                                               |
-      | optional | config   | its settings            | no  | yes    | not available in this shell                   |
-
-  Scenario: an applet that takes requests from others needs the receiving switch, so it is required
-    Given an applet that requires "identity" and may use "notify"
-    And the shell can offer "identity, notify, intent"
-    And the applet takes requests from other applets
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain   | label                 | on  | locked | note |
-      | required | identity | your identity         | yes | yes    |      |
-      | required | intent   | opening other applets | yes | yes    |      |
-      | optional | notify   | notifications         | no  | no     |      |
-
-  Scenario: a receiving applet that lists the switch as optional still needs it, and one this shell cannot offer shows it off
-    Given an applet that requires "storage" and may use "intent"
-    And the shell can offer "storage, intent"
-    And the applet takes requests from other applets
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain  | label                 | on  | locked | note |
-      | required | storage | its own storage       | yes | yes    |      |
-      | required | intent  | opening other applets | yes | yes    |      |
-    Given an applet that requires "" and may use ""
-    And the shell can offer "relay"
-    And the applet takes requests from other applets
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain | label                 | on | locked | note                                     |
-      | required | intent | opening other applets | no | yes    | needed, and this shell cannot provide it |
-
-  Scenario: domains the applet did not ask for follow, for a screen that lets the person grant more
-    Given an applet that requires "relay" and may use ""
-    And the shell can offer "relay, notify, media"
-    And the applet was earlier granted "media"
-    And the screen also offers "notify, media, relay"
-    When the shell groups the grants for a running applet
-    Then the grant groups are:
-      | group | domain | label          | on  | locked | note |
-      | required | relay | network      | no  | no     |      |
-      | other | notify | notifications  | no  | no     |      |
-      | other | media  | media controls | yes | no     |      |
-
-  Scenario: group captions read as plain labels
-    Then the grant group captions are "unsafe: Unsafe with messages, required: Required, optional: Optional, other: Not requested"
-
-
-  Scenario: required domains that cannot go with required messages move to the unsafe group, off
-    Given an applet that requires "dm, upload, relay" and may use "notify"
-    And the shell can offer "dm, upload, relay, notify"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain | label         | on  | locked | note                                |
-      | unsafe   | upload | uploads       | no  | no     | |
-      | unsafe   | relay  | network       | no  | no     | |
-      | required | dm     | messages      | yes | yes    |                                     |
-      | optional | notify | notifications | no  | no     |                                     |
-
-  Scenario: allowing one is the person's override, and shows as on
-    Given an applet that requires "dm, upload, relay" and may use ""
-    And the shell can offer "dm, upload, relay"
-    And the person keeps "upload" beside messages
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain | label    | on  | locked | note                               |
-      | unsafe   | upload | uploads  | yes | no     | |
-      | unsafe   | relay  | network  | no  | no     | |
-      | required | dm     | messages | yes | yes    |                                    |
-
-  Scenario: messages the person switches on make the required domains unsafe, and switching them off puts them back
-    Given an applet that requires "upload" and may use "dm"
-    And the shell can offer "upload, dm"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain | label    | on  | locked | note |
-      | required | upload | uploads  | yes | yes    |      |
-      | optional | dm     | messages | no  | no     |      |
-    Given the person switches on "dm"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain | label    | on  | locked | note                               |
-      | unsafe   | upload | uploads  | no  | no     | |
-      | optional | dm     | messages | yes | no     |                                    |
-
-  Scenario: an optional domain that messages withhold stays off and fixed, in the optional group
-    Given an applet that requires "dm" and may use "relay, notify"
-    And the shell can offer "dm, relay, notify"
-    And the applet was earlier granted "relay"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain | label         | on  | locked | note                              |
-      | required | dm     | messages      | yes | yes    |                                   |
-      | optional | relay  | network       | no  | yes    | off while it can read your messages |
-      | optional | notify | notifications | no  | no     |                                   |
-
-  Scenario: a baseline domain the applet requires, such as talking to other applets, can be unsafe too
-    Given an applet that requires "dm, inc" and may use ""
-    And the shell baseline is "inc"
-    And the shell can offer "dm"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain | label                    | on | locked | note                               |
-      | unsafe   | inc    | talking to other applets | no | no     | |
-      | required | dm     | messages                 | yes | yes   |                                    |
-
-  Scenario: a baseline domain the applet only mentions is withheld, off and fixed
-    Given an applet that requires "dm" and may use "inc"
-    And the shell baseline is "inc"
-    And the shell can offer "dm"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain | label                    | on  | locked | note                                |
-      | required | dm     | messages                 | yes | yes    |                                     |
-      | optional | inc    | talking to other applets | no  | yes    | off while it can read your messages |
-
-  Scenario: required messages that this shell cannot offer seal nothing
-    Given an applet that requires "dm, upload" and may use ""
-    And the shell can offer "upload"
-    When the shell groups the grants for a first review
-    Then the grant groups are:
-      | group    | domain | label    | on  | locked | note                                     |
-      | required | dm     | messages | no  | yes    | needed, and this shell cannot provide it |
-      | required | upload | uploads  | yes | yes    |                                          |
-
-
-  Scenario: on Run the required domains are granted, switched-on optional ones too, and what was switched off is taken back
-    Given an applet that requires "identity" and may use "notify, relay"
-    And the shell can offer "identity, notify, relay"
-    And the applet was earlier granted "relay"
-    And the person switches on "notify"
-    And the person switches off "relay"
-    Then the grants to apply are "allow identity, allow notify, revoke relay"
-
-  Scenario: nothing is applied for what already stands, for a baseline domain, or for one the shell cannot offer
-    Given an applet that requires "identity, outbox" and may use "theme"
-    And the shell baseline is "theme"
-    And the shell can offer "identity"
-    And the applet was earlier granted "identity"
-    Then the grants to apply are ""
-
-  Scenario: an overridden unsafe domain is granted beside messages, and dropping the override keeps the grant
-    Given an applet that requires "dm, upload, relay" and may use ""
-    And the shell can offer "dm, upload, relay"
-    And the person keeps "upload" beside messages
-    Then the grants to apply are "allow upload beside messages, allow dm"
-    Given the applet was earlier granted "dm, upload"
-    And the applet was earlier kept "upload" beside messages
-    And the person keeps nothing beside messages
-    Then the grants to apply are "allow upload outside messages"
-
-  Scenario: an override that already stands is not applied again, for a granted domain or a baseline one
-    Given an applet that requires "dm, upload, inc" and may use ""
-    And the shell baseline is "inc"
-    And the shell can offer "dm, upload"
-    And the applet was earlier granted "dm, upload"
-    And the applet was earlier kept "upload, inc" beside messages
-    And the person keeps "upload" beside messages
-    And the person keeps "inc" beside messages
-    Then the grants to apply are ""
-
-  Scenario: an unsafe domain left off is not granted, and one granted before is left as it is
-    Given an applet that requires "dm, upload" and may use ""
-    And the shell can offer "dm, upload"
-    And the applet was earlier granted "dm, upload"
-    Then the grants to apply are ""
-
-  Scenario: a domain messages withhold is never taken back by leaving it off
-    Given an applet that requires "dm" and may use "relay"
-    And the shell can offer "dm, relay"
-    And the applet was earlier granted "dm, relay"
-    Then the grants to apply are ""
-
   Scenario: every reason an applet cannot be opened has plain words
     Then the shell explains the open failure "invalid:pointer" as "That does not look like an applet address."
     And the shell explains the open failure "unavailable:manifest" as "No applet was found at that address. Check it and try again."
@@ -263,23 +36,13 @@ Feature: Shell words
     And the shell explains the open failure "unavailable:somewhere else" as "The applet cannot be reached right now. Try again later."
     And the shell explains the open failure "denied:because" as "The shell refused to open this applet."
     And the shell explains the open failure "timeout" as "Looking up the applet took too long. Try again."
+    And the shell explains the thrown open failure "denied:frame-policy" as "This page cannot open applets safely."
+    And the shell explains the thrown open failure "denied:resource-hint" as "This applet asks the browser to contact a site before it opens."
     And the shell explains the thrown open failure "denied:blocked" as "You blocked this applet. Unblock it from its grants first."
 
   Scenario: a failure the shell has no reason for is said generically and flagged as unexpected
     Then the shell explains the unexpected open failure "All relays failed" as "Could not open the applet. Try again, or try another address."
     And the shell explains the unexpected open failure "" as "Could not open the applet. Try again, or try another address."
-
-  Scenario Outline: byte counts read in binary units
-    Then the shell shows <bytes> bytes as "<text>"
-
-    Examples:
-      | bytes         | text     |
-      | 0             | 0 B      |
-      | 512           | 512 B    |
-      | 1536          | 1.5 KiB  |
-      | 20480         | 20 KiB   |
-      | 1048576       | 1.0 MiB  |
-      | 2199023255552 | 2048 GiB |
 
   Scenario Outline: a relay is shown by its own host, with nothing dropped and no nickname
     Then the shell shows the relay "<address>" as "<host>"
@@ -327,7 +90,6 @@ Feature: Shell words
     And the shell explains the unavailable reason "mystery" as "Not available yet."
     And the shell explains the messaging refusal "invalid:no-recipients" as "Add someone to write to."
     And the shell explains the messaging refusal "unavailable:offline after 3 tries" as "The message could not be sent right now."
-    And the shell explains the messaging refusal "unavailable:no-ratchet-runtime" as "Needs the live shell and a signed-in identity."
     And the shell explains the messaging refusal "unavailable:no-runtime" as "Not part of this build yet."
     And the shell explains the messaging refusal "unavailable:mystery" as "Not available yet."
     And the shell explains the messaging refusal "invalid:recipient" as "That is not an identity. Paste one as it was shared with you."
@@ -424,6 +186,12 @@ Feature: Shell words
     Given a reply question about the account "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d" who wrote through "Legacy messages" while the order picks "Private messages"
     Then the reply question can be kept "For this message only | Every time I write to 3bf0c63f…459d | Every time, for everyone"
 
+  Scenario: someone their provider did not label is called by the name they published
+    Given a reply question about the account "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d" who wrote through "Legacy messages" while the order picks "Private messages"
+    When the shell finds that they published the name "Grace"
+    Then the reply question reads "Grace last wrote to you through Legacy messages. Your order would send this through Private messages, and Grace may not see it there."
+    And the reply question can be kept "For this message only | Every time I write to Grace | Every time, for everyone"
+
   Scenario Outline: keeping an answer for everyone says what rule it becomes
     Then keeping "<use>" for everyone means "<words>"
 
@@ -455,21 +223,6 @@ Feature: Shell words
       | ratchet | 1    | private,legacy,ratchet |
       | ghost   | 1    | private,legacy,ratchet |
 
-  Scenario: applets are told the colours of the page the shell is on
-    Given the page's style tokens "--bg-raised: #fcfaf4 ; --ink:#15171b; --accent: #9a5b00"
-    Then the shell's theme is background "#fcfaf4", text "#15171b" and primary "#9a5b00"
-
-  Scenario: a page without the shell's tokens has no theme to tell
-    Given the page's style tokens "--ink:#15171b"
-    Then the shell has no theme
-
-  Scenario: an applet that can read messages keeps only what cannot send them on (D-046)
-    Then with "dm,identity" switched on, these are withheld and say "off while it can read your messages":
-      | relay | outbox | upload | webrtc | inc | cvm | resource | link | llm | fs | cache | media | something-new |
-    And with "dm,identity" switched on, these stay:
-      | shell | dm | identity | theme | storage | config | notify | keys | intent |
-    And with "relay,identity" switched on, nothing is withheld from "relay,upload,webrtc,inc"
-
   Scenario Outline: a firewall question is put in plain words
     Given a firewall question of kind "<kind>" about '<requests>'
     Then the firewall question reads "<title>"
@@ -478,11 +231,18 @@ Feature: Shell words
     Examples:
       | kind    | requests                                                                                                           | title                                 | rows                                                   |
       | link    | [{"kind":"resource","domain":"link","operation":"link.open","target":"https://example.org/a?b=1"}]                 | Open a link outside kernl             | Link=https://example.org/a?b=1; Leads to=example.org   |
+      | link    | [{"kind":"resource","domain":"link","operation":"link.open","target":"nostr:naddr1qvzqqqyf8ypzqjl32rpa7lyzzge6x5j7yquuaw405c6sfarygvz0c5r69nc0zgwaqy28wumn8ghj7un9d3shjtnyv9kh2uewd9hszrthwden5te0dehhxtnvdakqqrtjda6hgum5wgkhxarpw3esedljyh"}] | Look up a linked applet               | Applet link=nostr:naddr1qvzqqqyf8ypzqjl32rpa7lyzzge6x5j7yquuaw405c6sfarygvz0c5r69nc0zgwaqy28wumn8ghj7un9d3shjtnyv9kh2uewd9hszrthwden5te0dehhxtnvdakqqrtjda6hgum5wgkhxarpw3esedljyh; Relays=relay.damus.io, nos.lol |
+      | link    | [{"kind":"resource","domain":"link","operation":"link.open","target":"nostr:naddr1qq"}]                         | Open a link outside kernl             | Link=nostr:naddr1qq; Leads to=nostr:naddr1qq |
+      | link    | [{"kind":"resource","domain":"link","operation":"link.open","target":"nostr:naddr1qvzqqqyf8ypzqjl32rpa7lyzzge6x5j7yquuaw405c6sfarygvz0c5r69nc0zgwaqqxhymm4w3ehgu3dwd6xzarngunn95"}] | Look up a linked applet               | Applet link=nostr:naddr1qvzqqqyf8ypzqjl32rpa7lyzzge6x5j7yquuaw405c6sfarygvz0c5r69nc0zgwaqqxhymm4w3ehgu3dwd6xzarngunn95 |
       | link    | [{"kind":"resource","domain":"link","operation":"link.open","target":"mailto:ada@example.org"}]                    | Open a link outside kernl             | Link=mailto:ada@example.org; Leads to=your mail app    |
       | link    | [{"kind":"resource","domain":"link","operation":"link.open","target":"not an address"}]                            | Open a link outside kernl             | Link=not an address; Leads to=not an address           |
       | access  | [{"kind":"access","domain":"relay","operation":"access","target":"relay"}]                                         | Use network                           | Uses=network                                           |
       | access  | [{"kind":"access","domain":"relay","operation":"access","target":"relay"},{"kind":"access","domain":"dm","operation":"access","target":"dm"},{"kind":"access","domain":"upload","operation":"access","target":"upload"}] | Use network, messages and uploads | Uses=network; Uses=messages; Uses=uploads |
       | request | [{"kind":"network","domain":"relay","operation":"relay.network","target":"wss://one.example"},{"kind":"network","domain":"relay","operation":"relay.network","target":"wss://one.example"},{"kind":"resource","domain":"notify","operation":"notify.send","target":"x"}] | Go ahead with a request | Reaches=one.example; For=notifications |
+
+  Scenario: an applet link says what the person will be able to review
+    Given a firewall question of kind "link" about '[{"kind":"resource","domain":"link","operation":"link.open","target":"nostr:naddr1qvzqqqyf8ypzqjl32rpa7lyzzge6x5j7yquuaw405c6sfarygvz0c5r69nc0zgwaqqxhymm4w3ehgu3dwd6xzarngunn95"}]'
+    Then the firewall note reads "You can review its permissions before it opens."
 
   Scenario: every firewall question carries one short line, and nothing names the protocol
     Then the firewall notes for "link,access,request" each say why the person is asked
@@ -500,6 +260,15 @@ Feature: Shell words
       | allow-always  | access  | Always allow           |
       | deny          | access  | Don’t allow            |
 
+  Scenario Outline: an applet link's answers say what they do
+    Given a firewall question of kind "link" about '[{"kind":"resource","domain":"link","operation":"link.open","target":"nostr:naddr1qvzqqqyf8ypzqjl32rpa7lyzzge6x5j7yquuaw405c6sfarygvz0c5r69nc0zgwaqy28wumn8ghj7un9d3shjtnyv9kh2uewd9hszrthwden5te0dehhxtnvdakqqrtjda6hgum5wgkhxarpw3esedljyh"}]'
+    Then the "<choice>" answer to a "link" question reads "<words>"
+
+    Examples:
+      | choice     | words         |
+      | allow-once | Look up applet |
+      | deny       | Cancel        |
+
   Scenario Outline: an answer in force reads as what it lets through and for how long
     Then the firewall answer '<request>' that is "<effect>" for "<lifetime>" reads "<words>"
 
@@ -508,6 +277,7 @@ Feature: Shell words
       | {"kind":"access","domain":"relay","operation":"access","target":"relay"}                        | allow  | always   | network: allowed, kept across visits                            |
       | {"kind":"network","domain":"relay","operation":"relay.network","target":"wss://one.example"}    | deny   | session  | network, reaching one.example: refused, until its window closes |
       | {"kind":"resource","domain":"link","operation":"link.open","target":"https://example.org/a"}    | allow  | session  | opening example.org: allowed, until its window closes           |
+      | {"kind":"resource","domain":"link","operation":"link.open","target":"nostr:naddr1qvzqqqyf8ypzqjl32rpa7lyzzge6x5j7yquuaw405c6sfarygvz0c5r69nc0zgwaqy28wumn8ghj7un9d3shjtnyv9kh2uewd9hszrthwden5te0dehhxtnvdakqqrtjda6hgum5wgkhxarpw3esedljyh"} | allow  | session  | looking up a linked applet: allowed, until its window closes     |
 
   Scenario Outline: a rule is read at its own target and followed down to the wider ones
     Given firewall rules '<rules>'
@@ -527,3 +297,16 @@ Feature: Shell words
 
   Scenario: a rule select's value becomes an action, or nothing for the wider rule
     Then the rule choices "allow,ask,deny,inherit,anything" become "allow,ask,deny,none,none"
+
+  Scenario Outline: a stack's button says how many applets it opens and how many it installs
+    Then a stack of <total> applets in "<title>" opening <opens> reads "<words>"
+    And its button is labelled "<label>"
+    And its install button reads "<install>" labelled "<installLabel>"
+
+    Examples:
+      | title        | total | opens | words                   | label                                                       | install      | installLabel                                             |
+      | Rocket Stack | 7     | 1     | Open 1 · install 6      | Open 1 of the 7 in Rocket Stack, installing the other 6     | Install all 7 | Install all 7 applets in Rocket Stack without opening any |
+      | Rocket Stack | 7     | 7     | Open all 7              | Open all 7 applets in Rocket Stack                          | Install all 7 | Install all 7 applets in Rocket Stack without opening any |
+      | Rocket Stack | 7     | 0     | Install all 7           | Install all 7 applets in Rocket Stack without opening any   | Install all 7 | Install all 7 applets in Rocket Stack without opening any |
+      | Solo         | 1     | 1     | Open it                 | Open the applet in Solo                                     | Install it    | Install the applet in Solo without opening it             |
+      | Solo         | 1     | 0     | Install it              | Install the applet in Solo without opening it               | Install it    | Install the applet in Solo without opening it             |

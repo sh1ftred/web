@@ -7,16 +7,16 @@ Feature: The composed shell
     Given a kernl host over empty storage
     And a fake applesauce pool serving a signed manifest for "chat" requiring "relay"
 
-  Scenario: a fresh shell has no session, the strict guard and the default relays
+  Scenario: a fresh shell has no session, the balanced guard and the default relays
     Given a kernl shell over that host and pool without a blob fetcher
     Then the shell session is null
-    And the shell guard profile is "strict" with mitigations described
+    And the shell guard profile is "balanced" with mitigations described
     And the shell relays "apps" tier is "wss://relay.napplet.soy,wss://relay.ditto.pub,wss://relay.nostr.com"
     And the shell messaging provider "private" is unavailable
     And the shell bridges are "http,blossom,torrent,nzb,soulseek,mail"
     And the frame policy meta locks frame navigation
     And the runtime ACL refuses "relay:read" to an applet the user never granted anything
-    And the runtime charges what it carries out against the guard's budgets, a "resource.bytes" at 120 per 10000 ms
+    And the runtime charges what it carries out against the guard's budgets, a "resource.bytes" at 240 per 10000 ms
 
   Scenario: the shell's downloads, sharing and mail hand off through the host's link opener
     Given a kernl shell over that host and pool without a blob fetcher
@@ -67,6 +67,14 @@ Feature: The composed shell
     When the shell enables messaging provider "private" and "legacy"
     And the shell enables messaging provider "ratchet"
     Then the shell messaging status is available for the signed-in account
+    When the shell is destroyed
+
+  Scenario: a backend still running when the identity turns read-only says it cannot encrypt
+    Given a kernl shell over that host and pool
+    When the shell logs in with a password account named "alice"
+    And the shell enables messaging provider "private" and "legacy"
+    And the shell logs in with a read-only account
+    Then a message through the shell's messaging is refused with "unavailable:signer-cannot-encrypt"
     When the shell is destroyed
 
   Scenario: someone who never chose a provider has two switched on once they sign in
@@ -153,6 +161,8 @@ Feature: The composed shell
     And the shell directory suggests 3 inbox servers before it starts
     When the shell saves the account's inbox and outbox as "wss://own.test"
     Then the shell refused with "denied:read-only"
+    When the shell tries to save the account's file servers as "https://mine.test"
+    Then the shell refused with "denied:read-only"
     When the shell logs out
     And the shell saves the account's inbox and outbox as "wss://own.test"
     Then the shell refused with "denied:read-only"
@@ -220,6 +230,25 @@ Feature: The composed shell
     When the shell plans the summary
     Then the shell plan is for window "applet-2" with domains "shell,storage,inc,theme,keys"
 
+  Scenario: the bridge revokes an applet with a child frame on its first load
+    Given a kernl shell over that host and pool
+    And a mounted applet
+    When the mounted applet loads with a child frame
+    Then the host was told the window was revoked for "nested-context"
+    And the mounted frame was removed
+    And the shell has 0 applets
+
+  Scenario: a host without a frame policy cannot mount a plan or reuse its admission
+    Given a kernl shell over that host and pool
+    When the shell resolves the manifest address
+    And the shell plans the summary
+    And the shell tries to mount on a page without the frame policy
+    Then the shell refused with "denied:frame-policy"
+    And the mounted frame was removed
+    And the frame never received the applet
+    And the shell has 0 applets
+    And mounting the plan fails with "denied:admission-expired"
+
   Scenario: planning an applet that was never resolved is refused
     Given a kernl shell over that host and pool
     When the shell plans an unresolved summary
@@ -247,7 +276,8 @@ Feature: The composed shell
     And the shell has 0 applets
 
   Scenario: an applet binds its port, completes the handshake and is observed by the guard
-    Given a kernl shell over that host and pool
+    Given the host storage already remembers the guard setting "strict"
+    And a kernl shell over that host and pool
     And a mounted applet
     When the applet sends its hello through the shell
     And the applet asks "shell.ready" over its port
@@ -329,7 +359,8 @@ Feature: The composed shell
     Then the applet received a "identity.getPublicKey.result" whose "pubkey" is ""
 
   Scenario: an oversized download request is dropped before any service sees it
-    Given a kernl shell over that host and pool with fake bridges
+    Given the host storage already remembers the guard setting "strict"
+    And a kernl shell over that host and pool with fake bridges
     And a mounted applet granted "resource" that has said hello
     When the applet asks "resource.bytes" for an address of 65 KiB over its port
     Then the oversized "resource.bytes" request got no answer
@@ -340,7 +371,8 @@ Feature: The composed shell
     And the fake bridges were asked for "https://files.example/a.txt" by applet "chat"
 
   Scenario: an applet you are not using is stopped past its smaller budget until you focus it
-    Given a kernl shell over that host and pool with fake bridges and a manual clock
+    Given the host storage already remembers the guard setting "strict"
+    And a kernl shell over that host and pool with fake bridges and a manual clock
     And a mounted applet granted "resource" that has said hello
     When the applet window becomes "visible but not focused"
     And the applet sends 25 "storage.set" requests over its port, 125 ms apart
@@ -352,7 +384,8 @@ Feature: The composed shell
     Then "storage.set" requests 26 to 26 were answered
 
   Scenario: a burst above the per-second rate is dropped, and control messages still get through
-    Given a kernl shell over that host and pool with fake bridges and a manual clock
+    Given the host storage already remembers the guard setting "strict"
+    And a kernl shell over that host and pool with fake bridges and a manual clock
     And a mounted applet granted "resource" that has said hello
     When the applet sends 9 "resource.bytes" requests over its port, 0 ms apart
     Then "resource.bytes" requests 1 to 7 were answered
@@ -376,7 +409,8 @@ Feature: The composed shell
     And the fake bridges were asked for "https://files.example/a.txt" by applet "chat"
 
   Scenario: held requests meet the runtime's smaller unfocused budget when they are released
-    Given a kernl shell over that host and pool with fake bridges and a manual clock
+    Given the host storage already remembers the guard setting "strict"
+    And a kernl shell over that host and pool with fake bridges and a manual clock
     And a mounted applet granted "resource" that has said hello
     When the applet window becomes "hidden"
     And the applet sends 20 "storage.set" requests over its port, 125 ms apart
@@ -405,7 +439,8 @@ Feature: The composed shell
     And the host was told no limit
 
   Scenario: a hidden applet that keeps fetching is stopped for that, not for flooding
-    Given a kernl shell over that host and pool with fake bridges and a manual clock
+    Given the host storage already remembers the guard setting "strict"
+    And a kernl shell over that host and pool with fake bridges and a manual clock
     And a mounted applet granted "resource" that has said hello
     When the applet window becomes "hidden"
     And the applet sends 9 "resource.bytes" requests over its port, 0 ms apart
@@ -430,6 +465,13 @@ Feature: The composed shell
     When a rogue window admitted outside the shell is granted "resource", sends its hello, asks "resource.bytes" for "https://files.example/rogue.txt" and floods "storage.get"
     Then the fake bridges were asked for "https://files.example/rogue.txt" by the shell itself
     And the shell survived and kehto can revoke the rogue window
+
+  Scenario: an upload from a window another part of the host admitted is refused without asking
+    Given a kernl shell over that host and pool
+    And the shell is signed in
+    When a rogue window admitted outside the shell is granted "upload", sends its hello and uploads a file
+    Then the host was not asked for consent
+    And the applet is told its upload was "cancelled" with "denied:consent"
 
   Scenario: an applet's profile change is shown to the user and published only after yes
     Given a kernl shell over that host and pool
@@ -486,13 +528,20 @@ Feature: The composed shell
     When the host answers the consent prompt with no
     Then the applet's publish failed with "denied:consent"
 
-  Scenario: a routine note is signed and published without a prompt
+  Scenario: a routine note is put to the person before it is signed
     Given a kernl shell over that host and pool
     And the shell is signed in
     And a mounted applet granted "relay" that has said hello
     When the applet publishes a kind 1 event with content 'hello' over its port
-    Then the host was not asked for consent
-    And the applet's publish succeeded
+    Then the host was asked "Publish a post" marked "routine" for applet "chat"
+    And the signing prompt offers these timed answers:
+      | ms       |
+      | 300000   |
+      | 600000   |
+      | 3600000  |
+      | 86400000 |
+    When the host answers the signing prompt "once"
+    Then the applet's publish succeeded
     And the fake pool published a kind 1 event
 
   Scenario: a publish whose kind is not a number is refused before signing
@@ -537,14 +586,50 @@ Feature: The composed shell
     Then the applet received "outbox.publish.result" failing with "denied:signed-out"
     And the host was not asked for consent
 
-  Scenario: an outbox publish without an event is refused, and a routine one is not asked about
+  Scenario: an outbox publish without an event is refused, and a routine one is put to the person
     Given a kernl shell over that host and pool
     And the shell is signed in
     And a mounted applet granted "outbox" that has said hello
     When the applet sends "outbox.publish" without an id or an event over its port
     Then the applet received "outbox.publish.result" failing with "invalid:event-kind"
     When the applet sends "outbox.publish" for a kind 1 event over its port
-    Then the host was not asked for consent
+    Then the host was asked "Publish a post" marked "routine" for applet "chat"
+
+  Scenario: an outbox publish from someone without a relay list goes to the shell's relays
+    Given a kernl shell over that host and pool
+    And the shell is signed in
+    And a mounted applet granted "outbox" that has said hello
+    When the applet sends "outbox.publish" for a kind 1 event over its port
+    And the host answers the signing prompt "once"
+    Then the applet's outbox publish succeeded on "wss://relay.damus.io"
+    And the fake pool published a kind 1 event to "wss://relay.damus.io"
+
+  Scenario: an applet's routine outbox publish reaches the person's write relays
+    Given a kernl shell over that host and pool
+    And the shell is signed in and writes to "wss://write.example"
+    And a mounted applet granted "outbox" that has said hello
+    When the applet sends "outbox.publish" for a kind 1 event over its port
+    And the host answers the signing prompt "once"
+    Then the applet's outbox publish succeeded on "wss://write.example"
+    And the fake pool published a kind 1 event to "wss://write.example"
+
+  Scenario: a routine outbox publish while nobody is signed in is refused before it is planned
+    Given a kernl shell over that host and pool
+    And a mounted applet granted "outbox" that has said hello
+    When the applet sends "outbox.publish" for a kind 1 event over its port
+    Then the applet received "outbox.publish.result" failing with "denied:signed-out"
+    And the host was not asked for consent
+    And the fake pool published nothing
+
+  Scenario: a routine outbox publish from a read-only account is refused after the person allows it
+    Given a kernl shell over that host and pool
+    And the shell is signed in with a read-only account
+    And a mounted applet granted "outbox" that has said hello
+    When the applet sends "outbox.publish" for a kind 1 event over its port
+    Then the host was asked "Publish a post" marked "routine" for applet "chat"
+    When the host answers the signing prompt "once"
+    Then the applet received "outbox.publish.result" failing with "denied:read-only"
+    And the fake pool published nothing
 
   Scenario: the guard facade changes the profile and lifts quarantine
     Given a kernl shell over that host and pool

@@ -4,7 +4,7 @@ import { renderNappletNamespacePrelude, type ShellAdapter, type ShellEnvironment
 import type { GuardProfile, WindowVisibility } from '@kernlize/guard';
 import { AccountManager } from 'applesauce-accounts';
 import { createRelayTiers, createShellAdapter, mountApplet, planMount, resolveApplet, type AppletStatus, type AppletSummary, type MountDeps, type MountPlan, type MountedApplet } from '@kernlize/core';
-import { spliceOnce } from '../../src/applets/plan.js';
+import { spliceOnce } from '../../../kernel/src/applets/plan.js';
 import { allowAllSigning, attempt, createFakeFrame, quietPermissions, scratch, signManifest, splitList, type CoreWorld, type FakeFrame } from './world.js';
 
 interface MountRecord {
@@ -146,7 +146,7 @@ Then('the plan srcdoc CSP ends with {string}', (world: CoreWorld, directives: st
 
 Then("the plan srcdoc prelude is kehto's locked prelude", (world: CoreWorld) => {
   const { srcdoc, environment } = plan(world);
-  const locked = renderNappletNamespacePrelude({ domains: environment.capabilities.domains, experimental: { nestedContextLock: true } });
+  const locked = renderNappletNamespacePrelude({ domains: environment.capabilities.domains, experimental: { nestedContextLock: true, resourceHintLock: true } });
   expect(locked).not.toBe(renderNappletNamespacePrelude({ domains: environment.capabilities.domains }));
   expect(srcdoc).toContain(locked);
 });

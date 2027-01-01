@@ -1,13 +1,19 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { Booted, MountPlan, Session, StorageLike } from './contract';
+  import { NEVER } from 'rxjs';
+  import { openReviewedMember, type StackGrantMember } from './stack-grants';
+  import type { GrantChoices } from '@kernlize/ui-model';
+  import type { AppletSummary, Booted, MountPlan, Session, StorageLike } from './contract';
   import FirewallPanel from './FirewallPanel.svelte';
+  import AppletInfo from './AppletInfo.svelte';
   import GrantsPanel from './GrantsPanel.svelte';
   import { createReloader } from './reload';
   import InspectorPanel from './InspectorPanel.svelte';
   import type { TrafficLog } from './traffic-log.svelte';
   import type { GuardLog } from './guard-log.svelte';
   import type { AppletOpener } from './host';
+  import type { ShellNotifications } from './notifications.svelte';
+  import type { IntentReviewQueue } from './intent-review-queue';
   import GuardPanel from './GuardPanel.svelte';
   import IframeLayer from './IframeLayer.svelte';
   import DownloadsPanel from './DownloadsPanel.svelte';
@@ -23,7 +29,7 @@
   import StatusBar from './StatusBar.svelte';
   import { UnreadMessages } from './unread-messages.svelte';
   import WindowLayer from './WindowLayer.svelte';
-  import { panelWindowId, type WindowStore } from './window-store.svelte';
+  import { panelWindowId, type WindowStack, type WindowStore } from './window-store.svelte';
   import { panelToClose } from './windows';
 
   interface Props {
@@ -34,15 +40,18 @@
     guardLog: GuardLog;
     traffic: TrafficLog;
     opener: AppletOpener;
+    intentReviews: IntentReviewQueue;
     /** Tell the user something went wrong, in the shell's notices. */
     onproblem: (title: string, body: string) => void;
     onsignout: () => void;
+    /** The bell and its list, when a module draws notifications (D-081). */
+    notifications?: ShellNotifications | undefined;
   }
 
-  const { booted, session, storage, windows, guardLog, traffic, opener, onproblem, onsignout }: Props = $props();
+  const { booted, session, storage, windows, guardLog, traffic, opener, intentReviews, onproblem, onsignout, notifications }: Props = $props();
   const kernl = $derived(booted.kernl);
 
-  type Overlay = { kind: 'grants'; windowId: string } | { kind: 'inspect'; windowId: string } | { kind: 'guard' } | { kind: 'firewall' } | { kind: 'downloads' };
+  type Overlay = { kind: 'grants'; windowId: string } | { kind: 'inspect'; windowId: string } | { kind: 'info'; windowId: string } | { kind: 'guard' } | { kind: 'firewall' } | { kind: 'downloads' };
 
   let overlay = $state.raw<Overlay | null>(null);
   /** The store is a window like any other (D-048); it is opened at an address when one was shared. */
@@ -57,7 +66,9 @@
   // Messages are read only once the user has asked for them: watching from sign-in would have a signer asked to open mail nobody looked for.
   let asked = $state(false);
   let desk = $state<HTMLElement | null>(null);
-  const profile = observe(kernl.guard.profile$, kernl.guard.config.profile);
+  // A host may build the shell with no guard; it then shows no guard button or panel (D-086).
+  const guard = kernl.guard;
+  const profile = observe(guard?.profile$ ?? NEVER, guard?.setting ?? null);
   $effect(() => profile.stop);
   const media = observe(kernl.media.sessions$, []);
   $effect(() => media.stop);
@@ -103,6 +114,14 @@
   const reload = $derived(createReloader({ kernl, windows, onproblem }));
   const grantsWindow = $derived(overlay?.kind === 'grants' ? windows.get(overlay.windowId) : undefined);
   const inspectedWindow = $derived(overlay?.kind === 'inspect' ? windows.get(overlay.windowId) : undefined);
+  const infoWindow = $derived(overlay?.kind === 'info' ? windows.get(overlay.windowId) : undefined);
+  /** Hand the person to whichever applet opens profiles: their default, their choice, or one from the store. */
+  function showPerson(pubkey: string): void {
+    overlay = null;
+    void kernl.intents.open('napplet:profile/open', { payload: { pubkey } }).then((result) => {
+      if (!result.ok && result.error !== 'user cancelled') onproblem('The profile could not be opened', 'No applet took it.');
+    });
+  }
   // A closed window's messages go with it.
   $effect(() => traffic.retain(new Set(windows.windows.map((win) => win.id))));
 
@@ -138,15 +157,38 @@
     return true;
   }
 
-  function open(kind: Exclude<Overlay, { kind: 'grants' }>['kind']): void {
+  function openOverlay(next: Overlay): void {
     windows.blur();
-    overlay = { kind };
+    overlay = next;
   }
 
-  function openPlan(plan: MountPlan): void {
+  function openPlan(plan: MountPlan, stack?: WindowStack): void {
     overlay = null;
     windows.close(panelWindowId(LAUNCHER));
-    windows.open(plan);
+    windows.open(plan, { stack });
+  }
+
+  async function openStackMember(member: StackGrantMember, choices: GrantChoices, remember: boolean, stack: WindowStack): Promise<void> {
+    const { summary } = member;
+    // A narrowing grant can stop these windows synchronously, before planning their replacement.
+    const existing = windows.windows.filter((win) => (win.status === 'running' || win.status === 'mounting') && win.plan.summary.manifest.catalogId === summary.manifest.catalogId && win.plan.summary.identity.hash === summary.identity.hash);
+    await openReviewedMember(kernl, member, choices, remember, async (start) => {
+      const reusable = existing.find((win) => start.canReuse(win.plan));
+      if (reusable) {
+        windows.joinStack(reusable.id, stack);
+        windows.focus(reusable.id);
+        return;
+      }
+      const plan = await start.plan();
+      await windows.openAndMount(plan, existing[0]?.id, { stack });
+      windows.focus(plan.windowId);
+    });
+  }
+
+  function finishStack(problem: string | null): void {
+    overlay = null;
+    windows.close(panelWindowId(LAUNCHER));
+    if (problem) onproblem('Some applets could not be opened', problem);
   }
 
   /** A window that is showing messages: the applet takes the role, whoever made it. */
@@ -155,7 +197,7 @@
 
   function panel(kind: 'guard' | 'firewall' | 'messages' | 'settings' | 'downloads'): void {
     if (kind === 'settings') return openSettings();
-    if (kind !== 'messages') return open(kind);
+    if (kind !== 'messages') return openOverlay({ kind });
     overlay = null;
     asked = true;
     void openMessages({
@@ -179,21 +221,60 @@
     if (reading) unread.clear();
   });
 
-  // An applet asked another to do something and the user picked who: open it under the grants it already has.
+  function sourceIsOpen(id: string): boolean {
+    return windows.get(id)?.status === 'running';
+  }
+
+  $effect(() => intentReviews.retain(sourceIsOpen));
+
+  type OpenOptions = Parameters<NonNullable<AppletOpener['open']>>[1];
+
+  async function startIntentHandler(target: AppletSummary, options: OpenOptions, active: () => boolean, apply?: () => void): Promise<string> {
+    let windowId = '';
+    await kernl.withGrantReview(target, async (review) => {
+      if (!active()) throw new Error('denied:request-withdrawn');
+      apply?.();
+      const plan = await review.plan();
+      if (!active()) throw new Error('denied:request-withdrawn');
+      if (plan.missingRequired.length || !plan.environment.capabilities.domains.includes('intent')) throw new Error('denied:required-permissions');
+      await windows.openAndMount(plan, undefined, options);
+      if (options?.focus !== false) overlay = null;
+      windowId = plan.windowId;
+    });
+    return windowId;
+  }
+
+  async function openHandler(address: string, options: OpenOptions): Promise<string | undefined> {
+    const target = await kernl.resolve(kernl.decodePointer(address));
+    const intent = options?.intent;
+    const source = intent?.sourceWindowId;
+    if (source !== undefined && !sourceIsOpen(source)) return undefined;
+    if (intent && (target.manifest.catalogId !== intent.handler || !target.manifest.archetypes.some((entry) => entry.convention === intent.convention))) {
+      throw new Error('unavailable:convention');
+    }
+    const record = kernl.grants.get(target.identity);
+    if (record?.blocked) return undefined;
+    if (intent) {
+      const sourceActive = () => source === undefined || sourceIsOpen(source);
+      if (record?.capabilities.includes('intent:read')) return startIntentHandler(target, options, sourceActive);
+      return intentReviews.ask({ target, sourceWindowId: source, start: (apply, active) => startIntentHandler(target, options, () => active() && sourceActive(), apply) });
+    }
+    const plan = await kernl.plan(target);
+    if (options?.focus !== false) overlay = null;
+    windows.open(plan, options);
+    return plan.windowId;
+  }
+
   $effect(() => {
-    opener.open = async (address) => {
+    opener.open = async (address, options) => {
       try {
-        const plan = await kernl.plan(await kernl.resolve(kernl.decodePointer(address)));
-        overlay = null;
-        windows.open(plan);
-        return plan.windowId;
-      } catch {
+        return await openHandler(address, options);
+      } catch (reason) {
+        if (reason instanceof Error && reason.message === 'unavailable:convention') throw reason;
         return undefined;
       }
     };
-    return () => {
-      opener.open = undefined;
-    };
+    return () => { opener.open = undefined; };
   });
 
   $effect(() => {
@@ -222,11 +303,11 @@
 </script>
 
 <div class="desktop">
-  <StatusBar {windows} {session} mode={booted.mode} profile={profile.value} guardEvents={guardLog.total} unread={unread.count} onlauncher={() => openLauncher()} onpanel={panel} {onsignout} />
+  <StatusBar {windows} {session} mode={booted.mode} profile={profile.value} guardEvents={guardLog.total} unread={unread.count} onlauncher={() => openLauncher()} onpanel={panel} {onsignout} {notifications} onnotificationsettings={() => openSettings('notifications')} />
 
   <div class="desk" bind:this={desk} role="presentation">
     <div class="wallpaper" onpointerdown={() => windows.blur()}></div>
-    <WindowLayer {windows} {traffic} ongrants={(windowId) => (overlay = { kind: 'grants', windowId })} oninspect={(windowId) => (overlay = { kind: 'inspect', windowId })} onreload={(windowId) => void reload(windowId)}>
+    <WindowLayer {windows} {traffic} ongrants={(windowId) => openOverlay({ kind: 'grants', windowId })} oninspect={(windowId) => openOverlay({ kind: 'inspect', windowId })} oninfo={(windowId) => openOverlay({ kind: 'info', windowId })} onreload={(windowId) => void reload(windowId)}>
       {#snippet panel(win)}
         {@const video = sessionOfPanel(win.panel)}
         {#if video !== undefined}
@@ -236,7 +317,7 @@
           <SettingsWindow {kernl} mode={booted.mode} downloads={booted.downloads} section={settingsSection} opened={settingsOpened} onsection={chooseSettingsSection} />
         {:else}
           {#key launcherOpened}
-            <Launcher {kernl} mode={booted.mode} {storage} initialAddress={launcherAddress} onopen={openPlan} />
+            <Launcher {kernl} mode={booted.mode} {storage} initialAddress={launcherAddress} onopen={openPlan} onopenmember={openStackMember} onopenall={finishStack} onrelays={() => openSettings('servers')} onperson={showPerson} />
           {/key}
         {/if}
       {/snippet}
@@ -245,7 +326,8 @@
 
     {#if windows.listed.length === 0}
       <div class="empty">
-        <p class="shell-muted">No applets open.{' '}<span class="with-keyboard">Press <kbd>Alt</kbd> + <kbd>/</kbd> or use the button above.</span><span class="touch">Use the button above.</span></p>
+        <p class="shell-muted">No applets open. Press <kbd>Alt</kbd> + <kbd>/</kbd> or use the button above.</p>
+        <button type="button" class="shell-button primary" onclick={() => openLauncher()}>Open an applet</button>
       </div>
     {/if}
 
@@ -253,8 +335,10 @@
       <GrantsPanel {kernl} win={grantsWindow} {guardLog} onclose={() => (overlay = null)} />
     {:else if overlay?.kind === 'inspect' && inspectedWindow}
       <InspectorPanel win={inspectedWindow} {traffic} onclose={() => (overlay = null)} />
-    {:else if overlay?.kind === 'guard'}
-      <GuardPanel {kernl} {guardLog} {windows} onclose={() => (overlay = null)} />
+    {:else if overlay?.kind === 'info' && infoWindow}
+      <AppletInfo {kernl} summary={infoWindow.plan.summary} onperson={showPerson} onopen={openLauncher} onclose={() => (overlay = null)} />
+    {:else if overlay?.kind === 'guard' && guard}
+      <GuardPanel {guard} {guardLog} {windows} onclose={() => (overlay = null)} />
     {:else if overlay?.kind === 'firewall'}
       <FirewallPanel {kernl} {windows} {onproblem} onclose={() => (overlay = null)} />
     {:else if overlay?.kind === 'downloads'}
@@ -299,17 +383,21 @@
     text-align: center;
   }
 
-  .touch {
+  .empty button {
     display: none;
   }
 
+  /* A phone's empty workspace keeps one big launcher in the middle, and the bar leaves the
+     wordmark room until a window is open and its tabs need the row (D-084). */
   @media (max-width: 720px) {
-    .with-keyboard {
+    .empty p {
       display: none;
     }
 
-    .touch {
-      display: inline;
+    .empty button {
+      display: inline-flex;
+      min-height: 44px;
+      pointer-events: auto;
     }
   }
 

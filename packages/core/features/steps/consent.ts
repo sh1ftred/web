@@ -11,11 +11,11 @@ import {
   isDestructiveKind,
   lookupReplaceable,
   type AppletIdentity,
-  type ConsentPrompt,
   type ConsentSummary,
   type LookupReplaceableOptions,
 } from '@kernlize/core';
 import { scratch, signEvent, splitList, type CoreWorld } from './world.js';
+import { consentAsks, type RecordedPrompt } from './prompt-asks.js';
 
 const HASH = 'ab'.repeat(32);
 
@@ -179,7 +179,7 @@ Then('the summary preview is {int} characters long and ends with {string}', (wor
 });
 
 interface HandlerScratch {
-  prompts: ConsentPrompt[];
+  prompts: RecordedPrompt[];
   answers: boolean[];
   handle: (request: ConsentRequest) => void;
   asked: LoadableAddressPointer[];
@@ -193,7 +193,7 @@ function handler(world: CoreWorld): HandlerScratch {
 const SHORT_TIMEOUT_MS = 20;
 
 function installHandler(world: CoreWorld, store: EventStore, network?: (pointer: LoadableAddressPointer) => Observable<NostrEvent>): void {
-  const prompts: ConsentPrompt[] = [];
+  const prompts: RecordedPrompt[] = [];
   const asked: LoadableAddressPointer[] = [];
   const windows = new Map([['w1', applet(world)]]);
   let options: LookupReplaceableOptions = {};
@@ -204,7 +204,7 @@ function installHandler(world: CoreWorld, store: EventStore, network?: (pointer:
     }) as AddressPointerLoader;
     options = { loader, timeoutMs: SHORT_TIMEOUT_MS };
   }
-  const handle = createConsentHandler({ presentConsent: (prompt) => void prompts.push(prompt) }, lookupReplaceable(store, options), (windowId) => windows.get(windowId));
+  const handle = createConsentHandler({ asks: consentAsks((prompt) => void prompts.push(prompt)) }, lookupReplaceable(store, options), (windowId) => windows.get(windowId));
   scratch(world).handler = { prompts, answers: [], handle, asked } satisfies HandlerScratch;
 }
 
@@ -240,10 +240,10 @@ When('kehto requests consent from window {string} to sign a kind 3 event followi
   request(world, windowId, await signEvent({ kind: 3, tags: splitList(seeds).map((seed) => ['p', hex(seed)]) }));
 });
 
-async function lastPrompt(world: CoreWorld): Promise<ConsentPrompt> {
+async function lastPrompt(world: CoreWorld): Promise<RecordedPrompt> {
   const { prompts } = handler(world);
   await vi.waitFor(() => expect(prompts.length).toBeGreaterThan(0));
-  return prompts.at(-1) as ConsentPrompt;
+  return prompts.at(-1) as RecordedPrompt;
 }
 
 Then('the asked summary is {string}', async (world: CoreWorld, severity: string) => {

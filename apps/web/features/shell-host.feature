@@ -28,6 +28,10 @@ Feature: The shell host
     Given the shell host with window "w1" titled "Notes"
     Then the shell host asks the chooser, opens applets through the desktop once it can, and brings windows forward
 
+  Scenario: a request to open without focus reaches the desktop
+    Given the shell host with window "w1" titled "Notes"
+    Then the shell host asks the desktop to open without focus
+
   Scenario: a link the firewall did not decide opens only after the user agrees
     Given the shell host with window "w1" titled "Notes"
     When the shell host is asked to open "https://example.org" and the user says "no"
@@ -42,9 +46,21 @@ Feature: The shell host
     Then the shell host did not ask again
     And the shell host opened "https://example.org" in a new, unlinked tab
 
+  Scenario: a stopped applet's waiting question goes with it, answered no
+    Given the shell host with window "w1" titled "Notes"
+    When window "w1" asks the shell host to sign a change, and so does window "w2"
+    And the shell host hears window "w1" was revoked for "host"
+    Then the consent queue holds only window "w2"'s question
+    And window "w1"'s question was answered no
+
   Scenario: firewall questions wait in their own queue
     Given the shell host with window "w1" titled "Notes"
     Then the shell host puts a firewall question in the firewall queue
+
+  Scenario: the shell host draws every question the kernel asks as an ask
+    Given the shell host with window "w1" titled "Notes"
+    Then the shell host draws every kind of question the kernel asks
+    And an upload, a download and a direct session wait in the consent queue with kernl's words
 
   Scenario Outline: a stopped applet is explained in one plain line, never by its code
     Given the shell host with window "w1" titled "Notes"
@@ -63,6 +79,7 @@ Feature: The shell host
       | w1     | second-hello      | Notes was stopped     | It tried to connect to the shell twice.              | applet | Reload it. If it repeats, the applet has a bug. |
       | w1     | invalid-hello     | Notes was stopped     | It connected to the shell the wrong way.             | applet | Reload it. If it repeats, the applet has a bug. |
       | w1     | second-load       | Notes was stopped     | It reloaded or left its own page.                    | applet | Reload it.                                      |
+      | w1     | nested-context    | Notes was stopped     | It opened another frame inside its window.          | applet | Reload it. If it repeats, the applet has a bug. |
       | w1     | port-closed       | Notes was stopped     | Its connection to the shell closed.                  |        | Reload it.                                      |
       | w1     | deferred-overflow | Notes was stopped     | It sent too much while waiting to be seen.           | applet | Reload it.                                      |
       | w9     | expired           | An applet was stopped | It was stopped for a reason the shell does not know. |        | Reload it.                                      |

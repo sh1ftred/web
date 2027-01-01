@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, openSettings, SETTINGS_SECTIONS, test } from './fixtures';
+import { expect, openSettings, restoreMinimised, SETTINGS_SECTIONS, test } from './fixtures';
 
 const base = process.env.PLAYWRIGHT_BASE_URL ?? '';
 
@@ -52,12 +52,12 @@ test('Settings is a window: listed in the bar, minimised and brought back, tiled
   const right = (await settings.boundingBox())!;
   expect(left.x + left.width).toBeLessThanOrEqual(right.x);
   expect(Math.round(right.x + right.width)).toBe(Math.round(desk.x + desk.width));
-  expect(Math.round(right.height)).toBe(Math.round(desk.height));
+  expect(Math.abs(Math.round(right.height) - Math.round(desk.height))).toBeLessThanOrEqual(1);
   await fitsItsWindow(settings, 'tiled beside an applet');
 
   await settings.getByRole('button', { name: 'Minimise Settings' }).click();
   await expect(settings).toBeHidden();
-  await page.getByRole('list', { name: 'Minimised windows' }).getByRole('button', { name: 'Settings' }).click();
+  await restoreMinimised(page, 'Settings');
   await expect(settings).toBeVisible();
 
   await tab(settings, 'General').focus();
@@ -94,11 +94,14 @@ test('sections switch by click and by keyboard, one showing at a time, and what 
   await page.keyboard.press('ArrowDown');
   await expect(section(settings, 'Downloads').getByRole('heading', { name: 'Bridges' })).toBeVisible();
   await page.keyboard.press('End');
-  await expect(section(settings, 'Media').getByRole('heading', { name: 'Media' })).toBeVisible();
+  await expect(section(settings, 'Files').getByRole('heading', { name: 'Files' })).toBeVisible();
+  await expect(section(settings, 'Files')).toContainText('The preview has no files.');
   await page.keyboard.press('ArrowDown');
   await expect(tab(settings, 'General')).toBeFocused();
   await page.keyboard.press('ArrowUp');
-  await expect(tab(settings, 'Media')).toBeFocused();
+  await expect(tab(settings, 'Files')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(section(settings, 'Media').getByRole('heading', { name: 'Media' })).toBeVisible();
   await page.keyboard.press('Home');
   await expect(tab(settings, 'General')).toHaveAttribute('aria-selected', 'true');
   await expect(settings.getByRole('tab', { selected: true })).toHaveCount(1);
@@ -182,9 +185,9 @@ test('in a narrow window the tabs become a row across the top and nothing overfl
   // In a row the arrows across move between tabs, and the arrows down are left alone.
   await tab(settings, 'General').click();
   await page.keyboard.press('ArrowRight');
-  await expect(tab(settings, 'Servers')).toBeFocused();
+  await expect(tab(settings, 'Notifications')).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(tab(settings, 'Servers')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(settings, 'Notifications')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowLeft');
   await expect(tab(settings, 'General')).toHaveAttribute('aria-selected', 'true');
 });

@@ -1,22 +1,23 @@
 <script lang="ts">
   import PersonName from './PersonName.svelte';
   import type { IAccount } from 'applesauce-accounts';
-  import { ExtensionAccount, NostrConnectAccount, PasswordAccount, ReadonlyAccount } from 'applesauce-accounts/accounts';
-  import { createThrowawayIdentity, THROWAWAY_IDENTITY_TYPE } from '@kernlize/core';
-  import { NostrConnectSigner, PasswordSigner } from 'applesauce-signers';
-  import { NEVER } from 'rxjs';
+  import { THROWAWAY_IDENTITY_TYPE } from '@kernlize/core';
+  import type { SignInMethod, SignInPlan } from '@kernlize/ui-model';
+  import { onMount } from 'svelte';
   import type { BootMode, ShellKernl } from './contract';
   import { abbreviate } from './contract';
   import { observe } from './observe.svelte';
   import PairingCode from './PairingCode.svelte';
-  import { namesProtocol } from './vocabulary';
+  import SignInOptions from './SignInOptions.svelte';
+  import type { SignerModule } from './signers';
+  import { MIN_PASSWORD, PREVIEW_WAITING, explainSignIn } from './signers/shared';
 
-  const { kernl, mode }: { kernl: ShellKernl; mode: BootMode } = $props();
+  const { kernl, mode, signer }: { kernl: ShellKernl; mode: BootMode; signer: SignerModule } = $props();
 
-  type Method = 'remote' | 'readonly' | 'create' | 'unlock';
-  const MIN_PASSWORD = 12;
-  /** The scheme of a signer-issued pairing code; checked, never shown. */
-  const REMOTE_SCHEME = 'bunker';
+  type Method = 'remote' | 'readonly' | 'create' | 'unlock' | 'passkey';
+
+  // The screen is the shell's; what each row does is the signer module's (D-089).
+  const session = signer.open({ kernl, mode });
 
   const accounts = observe(kernl.accounts.accounts$, kernl.accounts.accounts);
   $effect(() => accounts.stop);
@@ -29,23 +30,29 @@
   let remoteCode = $state('');
   let pairingCode = $state('');
   let readonlyId = $state('');
-  let unlocking = $state.raw<PasswordAccount | null>(null);
+  let unlocking = $state.raw<IAccount | null>(null);
+  let passkeyName = $state('kernl');
+  let plan = $state.raw<SignInPlan | null>(null);
+
+  // Settled once before the list shows, so rows never move under the pointer.
+  onMount(() => {
+    void session.plan().then((found) => (plan = found));
+  });
   let pairing: AbortController | null = null;
 
-  const hasExtension = typeof window !== 'undefined' && 'nostr' in window;
-  const kinds: Readonly<Record<string, string>> = { extension: 'browser extension', 'nostr-connect': 'remote signer', ncryptsec: 'local identity', readonly: 'read-only' };
+  const kinds: Readonly<Record<string, string>> = {
+    extension: 'browser extension',
+    'nostr-connect': 'remote signer',
+    ncryptsec: 'local identity',
+    readonly: 'read-only',
+    onekey: 'OneKey',
+    okx: 'OKX Wallet',
+    'metamask-snap': 'MetaMask',
+    passkey: 'passkey',
+  };
   const labelOf = (account: IAccount): string => (account.metadata as { name?: string } | undefined)?.name ?? abbreviate(account.pubkey);
 
-  function explain(reason: unknown): string {
-    const message = reason instanceof Error ? reason.message : String(reason);
-    if (message === 'invalid:person') return 'That is not an identity. Paste one as it was shared with you, or as 64 letters and digits.';
-    const network = /pool|subscription|publish|relay|connect|timeout/i.test(message);
-    if (network && mode === 'preview') return 'This needs the network. The preview runs offline.';
-    if (network) return 'The signer did not answer. Check that it is open, then try again.';
-    // Library errors can name the protocol; the user sees plain words (D-006).
-    if (namesProtocol(message)) return 'That did not work. Check what you entered and try again.';
-    return message;
-  }
+  const explain = (reason: unknown): string => explainSignIn(reason, mode);
 
   async function attempt(work: () => Promise<void>): Promise<void> {
     busy = true;
@@ -60,15 +67,26 @@
   }
 
   async function adopt(account: IAccount): Promise<void> {
+    // Signing in the same way again makes a new account object for the same identity; it replaces the remembered one.
+    const twin = kernl.accounts.accounts.find((other) => other.id !== account.id && other.type === account.type && other.pubkey === account.pubkey);
+    if (twin) kernl.accounts.removeAccount(twin);
     if (!kernl.accounts.getAccount(account.id)) kernl.accounts.addAccount(account);
     await kernl.login(account);
   }
 
+  const signIn = (make: () => Promise<IAccount>): Promise<void> => attempt(async () => adopt(await make()));
+
   function choose(account: IAccount): void {
-    if (account instanceof PasswordAccount && !account.unlocked) {
+    const unlock = signer.unlockOf(account);
+    if (unlock === 'password') {
       unlocking = account;
       method = 'unlock';
       password = '';
+      return;
+    }
+    // A passkey prompt needs the click that asked for it, so it is shown from here and not on reload.
+    if (unlock === 'prompt') {
+      void attempt(async () => (await session.unlock(account), adopt(account)));
       return;
     }
     void attempt(() => adopt(account));
@@ -77,55 +95,33 @@
   const unlock = (): Promise<void> =>
     attempt(async () => {
       if (!unlocking) return;
-      await unlocking.unlock(password);
+      await session.unlock(unlocking, password);
       await adopt(unlocking);
     });
 
-  const useExtension = (): Promise<void> => attempt(async () => adopt(await ExtensionAccount.fromExtension()));
+  const useNewPasskey = (): Promise<void> => signIn(() => session.createPasskey(passkeyName.trim() || 'kernl'));
+  const useExistingPasskey = (): Promise<void> => signIn(() => session.usePasskey());
 
-  const connectRemote = (): Promise<void> =>
-    attempt(async () => {
-      const code = remoteCode.trim();
-      if (!code.startsWith(`${REMOTE_SCHEME}://`)) throw new Error('That is not a pairing code. Copy the whole code from your signer app and paste it again.');
-      const signer = await NostrConnectSigner.fromBunkerURI(code, {});
-      await adopt(new NostrConnectAccount(await signer.getPublicKey(), signer));
-    });
+  /** What each row of the list does. */
+  function start(choice: SignInMethod): void {
+    if (choice === 'extension' || choice === 'metamask' || choice === 'onekey' || choice === 'okx' || choice === 'look') void signIn(() => session.connect(choice));
+    else pick(choice);
+  }
+
+  const connectRemote = (): Promise<void> => signIn(() => session.connectRemote(remoteCode.trim()));
 
   const pair = (): Promise<void> =>
     attempt(async () => {
       pairing?.abort();
       const controller = new AbortController();
       pairing = controller;
-      const tiers = kernl.relays.get();
-      const relays = tiers.outbox.length ? tiers.outbox : tiers.discovery;
-      // The preview has no network: its signer listens on nothing, so the code shows but nobody answers.
-      const offline = mode === 'preview' ? { subscriptionMethod: () => NEVER, publishMethod: async () => undefined } : {};
-      const signer = new NostrConnectSigner({ relays, ...offline });
-      pairingCode = signer.getNostrConnectURI({ name: 'kernl', url: location.origin });
-      try {
-        await signer.waitForSigner(controller.signal);
-      } catch (reason) {
-        // Back was pressed: the person stopped waiting, which is not an error.
-        if (controller.signal.aborted) return;
-        throw reason;
-      }
-      await adopt(new NostrConnectAccount(await signer.getPublicKey(), signer));
+      const account = await session.pairRemote((code) => (pairingCode = code), controller.signal);
+      if (account) await adopt(account);
     });
 
-  const useReadonly = (): Promise<void> => attempt(async () => adopt(ReadonlyAccount.fromPubkey(await kernl.people.locate(readonlyId))));
+  const useReadonly = (): Promise<void> => signIn(() => session.readonly(readonlyId));
 
-  const create = (): Promise<void> =>
-    attempt(async () => {
-      if (password.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
-      if (password !== confirm) throw new Error('The two passwords differ.');
-      const signer = new PasswordSigner();
-      signer.key = crypto.getRandomValues(new Uint8Array(32));
-      await signer.setPassword(password);
-      await adopt(new PasswordAccount(await signer.getPublicKey(), signer));
-    });
-
-  /** A key that is never written down: gone on reload, and never offered again once signed out (D-044). */
-  const tryIt = (): Promise<void> => attempt(() => adopt(createThrowawayIdentity(mode === 'preview' ? 'Preview identity' : 'Just looking')));
+  const create = (): Promise<void> => signIn(() => session.createLocal(password, confirm));
 
   function pick(next: Method): void {
     method = next;
@@ -144,21 +140,16 @@
   const remembered = $derived(accounts.value.filter((account) => account.type !== THROWAWAY_IDENTITY_TYPE));
 </script>
 
-<section class="signin" aria-labelledby="signin-title">
+{#if signer.screen}
+  <section class="signin" data-signer={signer.id}>
+    <div class="signer-screen" {@attach (target) => signer.screen?.(target, { kernl, mode }, adopt)}></div>
+  </section>
+{:else}
+<section class="signin" aria-labelledby="signin-title" data-signer={signer.id}>
   <div class="card">
     <p class="label">kernl</p>
     <h2 id="signin-title">Who is at the keyboard?</h2>
     <p class="shell-muted lede">Your identity stays with you. Applets only ever see what you grant, for as long as you grant it.</p>
-
-    <div class="preview">
-      {#if mode === 'preview'}
-        <button type="button" class="shell-button primary" onclick={tryIt} disabled={busy}>Try the preview</button>
-        <p class="shell-muted">A throwaway identity that lives only in this tab. Nothing leaves your browser.</p>
-      {:else}
-        <button type="button" class="shell-button primary" onclick={tryIt} disabled={busy}>Just look around</button>
-        <p class="shell-muted">A throwaway identity, gone when you close or reload this tab. The store and its applets are the real ones.</p>
-      {/if}
-    </div>
 
     {#if remembered.length}
       <section class="shell-section">
@@ -181,29 +172,11 @@
     {/if}
 
     {#if method === null}
-      <section class="shell-section">
-        <h3>{mode === 'preview' || remembered.length ? 'Sign in another way' : 'Sign in'}</h3>
-        <ul class="shell-list">
-          {#if hasExtension}
-            <li class="shell-card row">
-              <div><h4>Use a browser extension</h4><p>A signing extension in this browser holds your key. The shell asks it to sign; it never sees the key.</p></div>
-              <button type="button" class="shell-button" onclick={useExtension} disabled={busy}>Use</button>
-            </li>
-          {/if}
-          <li class="shell-card row">
-            <div><h4>Connect a remote signer</h4><p>Your key stays in a signer app on another device. The shell sends it requests.</p></div>
-            <button type="button" class="shell-button" onclick={() => pick('remote')} disabled={busy}>Connect</button>
-          </li>
-          <li class="shell-card row">
-            <div><h4>Read-only</h4><p>Look around as anyone. Applets see that identity; nothing can be signed.</p></div>
-            <button type="button" class="shell-button" onclick={() => pick('readonly')} disabled={busy}>Choose</button>
-          </li>
-          <li class="shell-card row">
-            <div><h4>Create a local identity</h4><p>A new key, encrypted with a password you choose and kept in this browser.</p></div>
-            <button type="button" class="shell-button" onclick={() => pick('create')} disabled={busy}>Create</button>
-          </li>
-        </ul>
-      </section>
+      {#if plan}
+        <SignInOptions {plan} {mode} {busy} onchoose={start} />
+      {:else}
+        <p class="shell-muted looking" role="status">Looking for ways to sign in…</p>
+      {/if}
     {:else}
       <section class="shell-section method">
         {#if method === 'unlock' && unlocking}
@@ -211,6 +184,13 @@
           <form onsubmit={(event) => (event.preventDefault(), unlock())}>
             <label class="shell-field"><span>Password</span><input class="shell-input" type="password" bind:value={password} autocomplete="current-password" /></label>
             <div class="shell-actions"><button type="submit" class="shell-button primary" disabled={busy || !password}>Unlock</button><button type="button" class="shell-button quiet" onclick={cancel}>Back</button></div>
+          </form>
+        {:else if method === 'passkey'}
+          <h3>Passkey</h3>
+          <div class="shell-actions"><button type="button" class="shell-button primary" onclick={useExistingPasskey} disabled={busy}>Use my passkey</button></div>
+          <form onsubmit={(event) => (event.preventDefault(), useNewPasskey())}>
+            <label class="shell-field"><span>Name for a new passkey</span><input class="shell-input" type="text" bind:value={passkeyName} autocomplete="off" /></label>
+            <div class="shell-actions"><button type="submit" class="shell-button" disabled={busy}>Make a new passkey</button><button type="button" class="shell-button quiet" onclick={cancel}>Back</button></div>
           </form>
         {:else if method === 'remote'}
           <h3>Connect a remote signer</h3>
@@ -224,7 +204,7 @@
           </form>
           {#if pairingCode}
             <PairingCode code={pairingCode} />
-            <p class="shell-muted">{mode === 'preview' ? 'The preview runs offline, so no signer can answer here.' : 'Waiting for the signer to accept…'}</p>
+            <p class="shell-muted">{mode === 'preview' ? PREVIEW_WAITING : 'Waiting for the signer to accept…'}</p>
           {/if}
         {:else if method === 'readonly'}
           <h3>Read-only</h3>
@@ -246,10 +226,12 @@
     {#if error}<p class="shell-error" role="alert">{error}</p>{/if}
   </div>
 </section>
+{/if}
 
 <style>
+  /* The shell root hides overflow, so the screen is exactly its height and scrolls itself (D-084). */
   .signin {
-    min-height: 100%;
+    height: 100%;
     display: grid;
     place-items: center;
     padding: 2rem 1rem;
@@ -279,22 +261,15 @@
     margin: 0;
   }
 
-  .preview {
-    display: grid;
-    gap: 0.5rem;
-    padding: 1rem;
-    border: 1px dashed var(--line-strong);
-    border-radius: 12px;
-  }
-
-  .preview p {
-    margin: 0;
-    font-size: 0.9rem;
-  }
 
   .row {
     grid-template-columns: 1fr auto;
     align-items: center;
+  }
+
+  .looking {
+    margin: 0;
+    min-height: 3.75rem;
   }
 
   .method form {

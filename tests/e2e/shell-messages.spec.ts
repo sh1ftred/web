@@ -19,7 +19,7 @@ async function proof(page: Page, name: string): Promise<void> {
 async function openMessages(page: Page): Promise<FrameLocator> {
   await page.goto(`${base}/app/?preview=1`);
   await page.getByRole('button', { name: 'Try the preview' }).click();
-  await page.getByRole('button', { name: /^Messages/ }).click();
+  await page.getByRole('button', { name: /^Messages, \d+ unread$/ }).click();
   await expect(page.locator('section.window')).toHaveAttribute('data-status', 'running');
   return page.frameLocator('iframe[data-window-id]');
 }
@@ -58,7 +58,7 @@ test('Messages opens the applet the shell ships, and a conversation is written a
   await proof(page, '02-conversation');
 
   // Pressing Messages again brings the same window forward; it never opens a second one.
-  await page.getByRole('button', { name: /^Messages/ }).click();
+  await page.getByRole('button', { name: /^Messages, \d+ unread$/ }).click();
   await expect(frame).toHaveCount(1);
 });
 
@@ -149,8 +149,8 @@ test('a standing rule answers the question, and a provider that is switched off 
   await openSettings(page);
   await settings.getByRole('button', { name: 'Switch off Legacy messages' }).click();
   await expect(settings.getByRole('button', { name: 'Switch on Legacy messages' })).toBeVisible();
-  // What cannot run here says why, and cannot be switched on.
-  await expect(settings.getByRole('button', { name: 'Switch on Ratchet sessions' })).toBeDisabled();
+  // Ratchet sessions run their real backend over the preview's relays, so they can be switched on (D-070).
+  await expect(settings.getByRole('button', { name: 'Switch on Ratchet sessions' })).toBeEnabled();
 });
 
 test('a message that arrives while the user is elsewhere is counted on the bar until they look', async ({ page }) => {
@@ -162,6 +162,18 @@ test('a message that arrives while the user is elsewhere is counted on the bar u
   await proof(page, '07-unread-on-the-bar');
   await page.getByRole('button', { name: 'Messages, 1 unread' }).click();
   await expect(page.getByRole('button', { name: 'Messages, 0 unread' })).toBeVisible();
+});
+
+test('an applet that is open follows the shell\'s colours when they change', async ({ page }) => {
+  const applet = await openMessages(page);
+  const surface = () => applet.locator('body').evaluate((body) => getComputedStyle(body).backgroundColor);
+  const before = await surface();
+  // The header's switch, pressed as a person would; the applet is told, not reloaded.
+  await page.locator('[data-theme-toggle]').first().evaluate((button) => (button as HTMLElement).click());
+  // The light window surface, which the applet repaints from the pushed palette (D-064).
+  await expect.poll(surface, { timeout: 5000 }).toBe('rgb(252, 250, 244)');
+  expect(before).not.toBe('rgb(252, 250, 244)');
+  await proof(page, '09-theme-change');
 });
 
 test('the applet follows the shell\'s light theme', async ({ page }) => {

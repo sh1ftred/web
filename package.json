@@ -7,16 +7,19 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "turbo run build --filter=\"./packages/*\" --filter=\"./applets/*\"",
+    "build": "turbo run build --filter=\"./packages/*\" --filter=\"./applets/*\" --filter=\"./scrolls\"",
+    "scrolls:build": "pnpm --filter @kernlize/scrolls build",
+    "scrolls:publish": "node scrolls/scripts/publish.mjs",
     "type-check": "turbo run type-check --filter=\"./packages/*\"",
     "test": "vitest run --coverage",
     "test:watch": "vitest",
-    "test:applets": "pnpm --filter \"./applets/*\" verify",
-    "test:e2e": "pnpm site:build && playwright test",
+    "test:applets": "pnpm --filter \"./applets/*\" --filter ./scrolls verify",
+    "test:e2e": "pnpm site:build && pnpm example:build && playwright test",
+    "example:build": "npm ci --prefix examples/minimal-host --no-audit --no-fund && npm run --prefix examples/minimal-host build",
     "docs:dev": "pnpm --filter @kernlize/docs dev",
     "docs:api": "typedoc",
     "docs:build": "pnpm docs:api && pnpm --filter @kernlize/docs build",
-    "docs:check": "node scripts/check-jsdoc.mjs && pnpm docs:build && node scripts/audit-docs.mjs && node scripts/check-doc-samples.mjs",
+    "docs:check": "node scripts/check-jsdoc.mjs && pnpm docs:build && node scripts/audit-docs.mjs && node scripts/check-doc-samples.mjs && node scripts/bundle-sizes.mjs --check",
     "site:dev": "pnpm --filter @kernlize/web dev",
     "site:build": "pnpm build && pnpm docs:check && pnpm --filter @kernlize/web build && node scripts/build-pages.mjs",
     "site:preview": "node scripts/serve-pages.mjs",
@@ -36,8 +39,8 @@
   },
   "devDependencies": {
     "@changesets/cli": "^2.30.0",
-    "@napplet/core": "^0.41.0",
-    "@napplet/nap": "^0.40.0",
+    "@napplet/core": "^0.45.0",
+    "@napplet/nap": "^0.45.0",
     "@napplet/shim": "^0.38.1",
     "@playwright/test": "^1.64.1",
     "@roamhq/wrtc": "0.10.0",
@@ -51,6 +54,7 @@
     "turbo": "^2.9.14",
     "typedoc": "^0.28.0",
     "typescript": "^5.9.3",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.0",
+    "wabt": "^1.0.39"
   }
 }

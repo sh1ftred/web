@@ -1,7 +1,11 @@
 import { expect, vi } from 'vitest';
 import { After, Given, Then, When } from 'quickpickle';
 import type { GuardProfile } from '@kernlize/guard';
-import type { AppletStopLimit, ConsentPrompt, KernlHost, StorageLike } from '../../src/shell/contract.ts';
+import { ASK_KINDS, type Ask, type AskKind, type AskRenderer, type FirewallSummary, type SettingsPrompt } from '@kernlize/core';
+import { createAskQueue, type AskQueue } from '@kernlize/ui-model';
+import type { ReplyPrompt } from '@kernlize/messaging';
+import type { AppletStopLimit, ConsentPrompt, FirewallPrompt, KernlHost, StorageLike } from '../../src/shell/contract.ts';
+import { createShellNotifier } from '../../src/shell/shell-notices.ts';
 import { createHost, pickStorage, PREVIEW_STORAGE_PREFIX, scopedStorage, type AppletOpener } from '../../src/shell/host.ts';
 import { SHELL_CHORDS, shellShortcut, type ShortcutRunner } from '../../src/shell/shortcuts.ts';
 import { describeStop, type StopReport } from '../../src/shell/stop-words.ts';
@@ -20,8 +24,8 @@ interface FakeWindow {
 
 interface HostScratch {
   readonly host: KernlHost;
-  readonly queued: ConsentPrompt[];
-  readonly firewallQueued: unknown[];
+  readonly queued: Pick<ConsentPrompt, 'summary'>[];
+  readonly firewallQueued: Pick<FirewallPrompt, 'summary' | 'signal'>[];
   readonly settings: unknown[];
   readonly notices: unknown[];
   readonly windows: Map<string, FakeWindow>;
@@ -29,6 +33,7 @@ interface HostScratch {
   readonly confirmations: string[];
   confirm: boolean;
   readonly asked: unknown[];
+  readonly answers: Map<string, unknown>;
   readonly focused: string[];
   readonly opener: AppletOpener;
   readonly shortcuts: ShortcutRunner;
@@ -99,27 +104,46 @@ Then('the shell host keeps {string} as {string} for the page only', (world: Host
 });
 
 Given('the shell host with window {string} titled {string}', (world: HostWorld, windowId: string, title: string) => {
-  const queued: ConsentPrompt[] = [];
+  const queued: Pick<ConsentPrompt, 'summary'>[] = [];
   const settings: unknown[] = [];
   const notices: unknown[] = [];
   const windows = new Map<string, FakeWindow>([[windowId, { title }]]);
   const opened: unknown[][] = [];
-  const firewallQueued: unknown[] = [];
+  const firewallQueued: Pick<FirewallPrompt, 'summary' | 'signal'>[] = [];
   const confirmations: string[] = [];
   const asked: unknown[] = [];
   const focused: string[] = [];
   const opener: AppletOpener = {};
   const shortcuts: ShortcutRunner = {};
+  // Real queues behind the dialogs; what waits in them is mirrored where the scenarios read it.
+  const mirror = <T>(target: T[], queue: AskQueue<AskKind>, view: (ask: Ask) => T): void => void queue.waiting$.subscribe((asks) => target.splice(0, target.length, ...asks.map(view)));
+  const answering = (queue: AskQueue<AskKind>, answer: unknown): AskQueue<AskKind> => {
+    queue.current$.subscribe((ask) => {
+      if (!ask) return;
+      asked.push(ask.facts);
+      queue.answer(answer as never);
+    });
+    return queue;
+  };
+  const models = { consent: createAskQueue(), firewall: createAskQueue(), settings: createAskQueue() };
+  mirror(queued, models.consent, (ask) => ({ summary: ask.defaultText as ConsentPrompt['summary'] }));
+  mirror(firewallQueued, models.firewall, (ask) => ({ summary: ask.facts as FirewallPrompt['summary'], signal: ask.signal as FirewallPrompt['signal'] }));
+  mirror(settings, models.settings, (ask) => ask.facts);
   const deps = fake<HostDeps>({
     shortcuts,
-    handlers: { ask: async (prompt: unknown) => (asked.push(prompt), { id: 'picked', remember: true }) },
-    replies: { ask: async (prompt: unknown) => (asked.push(prompt), { use: 'theirs', remember: 'conversation' }) },
+    handlers: { model: answering(createAskQueue(), { id: 'picked', remember: true }) },
+    replies: { model: answering(createAskQueue(), { use: 'theirs', remember: 'conversation' }) },
     opener,
     storage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
-    consent: { enqueue: (prompt: ConsentPrompt) => void queued.push(prompt) },
-    firewall: { enqueue: (prompt: unknown) => void firewallQueued.push(prompt) },
-    settings: { show: (prompt: unknown) => void settings.push(prompt) },
+    consent: { model: models.consent },
+    appletLinks: { model: createAskQueue<'link.open-applet'>() },
+    firewall: { model: models.firewall },
+    settings: { model: models.settings },
     notices: { push: (notice: unknown) => notices.push(notice) },
+    permissions: { model: createAskQueue() },
+    picks: { model: createAskQueue() },
+    // No shell is attached, so the host's own notices fall back to the toasts, as before a shell is up (D-081).
+    notifier: createShellNotifier({ push: (notice) => void notices.push(notice) }),
     windows: {
       get: (id: string) => {
         const window = windows.get(id);
@@ -133,7 +157,7 @@ Given('the shell host with window {string} titled {string}', (world: HostWorld, 
       },
     },
   });
-  const scratch: HostScratch = { host: createHost(deps), queued, firewallQueued, settings, notices, windows, opened, confirmations, confirm: false, asked, focused, opener, shortcuts, ran: [] };
+  const scratch: HostScratch = { host: createHost(deps), queued, firewallQueued, settings, notices, windows, opened, confirmations, confirm: false, asked, answers: new Map(), focused, opener, shortcuts, ran: [] };
   vi.stubGlobal('window', {
     confirm: (message: string) => {
       confirmations.push(message);
@@ -144,12 +168,17 @@ Given('the shell host with window {string} titled {string}', (world: HostWorld, 
   world.shellHost = scratch;
 });
 
+/** The host's renderer for a kind, which the shell host always registers. */
+function drawOf<K extends AskKind>(host: KernlHost, kind: K): AskRenderer<K> {
+  return host.asks?.[kind] as AskRenderer<K>;
+}
+
 Then('the shell host forwards consent, notices and visibility for window {string}', (world: HostWorld, windowId: string) => {
   const scratch = hostOf(world);
-  const prompt = fake<ConsentPrompt>({ summary: { title: 'Delete a note' }, resolve: () => undefined });
-  scratch.host.presentConsent(prompt);
+  const summary = fake<ConsentPrompt['summary']>({ title: 'Delete a note' });
+  void drawOf(scratch.host, 'sign.replace')(fake({ kind: 'sign.replace', defaultText: summary }));
   scratch.host.notify({ title: 'Saved', tone: 'info' });
-  expect(scratch.queued).toEqual([prompt]);
+  expect(scratch.queued.map((queued) => queued.summary)).toEqual([summary]);
   expect(scratch.notices).toEqual([{ title: 'Saved', tone: 'info' }]);
   expect(scratch.host.getVisibility(windowId)).toEqual({ visible: true, focused: false });
   expect(scratch.host.storage.getItem('anything')).toBeNull();
@@ -158,7 +187,7 @@ Then('the shell host forwards consent, notices and visibility for window {string
 Then('the shell host asks the chooser, opens applets through the desktop once it can, and brings windows forward', async (world: HostWorld) => {
   const scratch = hostOf(world);
   const prompt = { archetype: 'profile', action: 'open', convention: 'napplet:profile/open', source: 'Notes', options: [] };
-  expect(await scratch.host.chooseHandler?.(prompt)).toEqual({ id: 'picked', remember: true });
+  expect(await drawOf(scratch.host, 'intent.choose-handler')(fake({ kind: 'intent.choose-handler', facts: prompt }))).toEqual({ id: 'picked', remember: true });
   expect(scratch.asked).toEqual([prompt]);
   expect(await scratch.host.openApplet?.('naddr1x')).toBeUndefined();
   scratch.opener.open = async (address) => `window-for-${address}`;
@@ -183,9 +212,10 @@ Then('the shell host did not ask again', (world: HostWorld) => {
 
 Then('the shell host puts a firewall question in the firewall queue', (world: HostWorld) => {
   const scratch = hostOf(world);
-  const prompt = { summary: { kind: 'link' }, resolve: () => undefined };
-  scratch.host.presentApproval?.(prompt as never);
-  expect(scratch.firewallQueued).toEqual([prompt]);
+  const facts = fake<FirewallSummary>({ kind: 'link' });
+  const signal = new AbortController().signal;
+  void drawOf(scratch.host, 'firewall.approve')(fake({ kind: 'firewall.approve', facts, signal }));
+  expect(scratch.firewallQueued.map((queued) => ({ summary: queued.summary, signal: queued.signal }))).toEqual([{ summary: facts, signal }]);
 });
 
 Then('the shell host asked before opening {string}', (world: HostWorld, url: string) => {
@@ -236,16 +266,28 @@ Then('the shell host warns {string} because {string} for window {string}', (worl
 Then('the shell host puts the reply question to the reply dialog', async (world: HostWorld) => {
   const scratch = hostOf(world);
   const provider = { id: 'private', name: 'Private messages' };
-  const prompt = fake<Parameters<NonNullable<KernlHost['chooseReply']>>[0]>({ peer: { pubkey: 'ab'.repeat(32) }, theirs: provider, mine: provider });
-  expect(await scratch.host.chooseReply?.(prompt)).toEqual({ use: 'theirs', remember: 'conversation' });
+  const prompt = fake<ReplyPrompt>({ peer: { pubkey: 'ab'.repeat(32) }, theirs: provider, mine: provider });
+  expect(await drawOf(scratch.host, 'messaging.choose-reply')(fake({ kind: 'messaging.choose-reply', facts: prompt }))).toEqual({ use: 'theirs', remember: 'conversation' });
   expect(scratch.asked).toEqual([prompt]);
 });
 
 Then('the shell host shows an applet\'s settings in the settings form', (world: HostWorld) => {
   const scratch = hostOf(world);
-  const prompt = fake<Parameters<NonNullable<KernlHost['presentSettings']>>[0]>({ title: 'Notes', context: { schema: {}, values: {}, commit: (values: unknown) => values } });
-  scratch.host.presentSettings?.(prompt);
+  const prompt = fake<SettingsPrompt>({ title: 'Notes', context: { schema: {}, values: {}, commit: (values: unknown) => values } });
+  void drawOf(scratch.host, 'settings.present')(fake({ kind: 'settings.present', facts: prompt }));
   expect(scratch.settings).toEqual([prompt]);
+});
+
+Then('the shell host draws every kind of question the kernel asks', (world: HostWorld) => {
+  const { host } = hostOf(world);
+  expect(Object.keys(host.asks ?? {}).sort()).toEqual([...ASK_KINDS].sort());
+});
+
+Then('an upload, a download and a direct session wait in the consent queue with kernl\'s words', (world: HostWorld) => {
+  const scratch = hostOf(world);
+  const kinds = ['upload.file', 'download.add', 'connection.direct'] as const;
+  for (const kind of kinds) void drawOf(scratch.host, kind)(fake({ kind, defaultText: fake<ConsentPrompt['summary']>({ title: kind }) }));
+  expect(scratch.queued.map((queued) => queued.summary.title)).toEqual([...kinds]);
 });
 
 interface ScopedWorld extends HostWorld {
@@ -295,3 +337,28 @@ Then('an applet cannot bind {string}', (_world: HostWorld, chord: string) => {
   expect(SHELL_CHORDS).toContain(chord);
 });
 
+Then('the shell host asks the desktop to open without focus', async (world: HostWorld) => {
+  const { host, opener } = hostOf(world);
+  opener.open = async (_address, options) => {
+    expect(options).toEqual({ focus: false });
+    return 'background-window';
+  };
+  expect(await host.openApplet?.('naddr1x', { focus: false })).toBe('background-window');
+});
+
+When('window {string} asks the shell host to sign a change, and so does window {string}', (world: HostWorld, first: string, second: string) => {
+  const scratch = hostOf(world);
+  for (const windowId of [first, second]) {
+    void drawOf(scratch.host, 'sign.replace')(fake({ kind: 'sign.replace', windowId, defaultText: fake<ConsentPrompt['summary']>({ title: windowId }) })).then((answer) => scratch.answers.set(windowId, answer));
+  }
+});
+
+Then("the consent queue holds only window {string}'s question", (world: HostWorld, windowId: string) => {
+  expect(hostOf(world).queued.map((queued) => queued.summary.title)).toEqual([windowId]);
+});
+
+Then("window {string}'s question was answered no", async (world: HostWorld, windowId: string) => {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  // The scenario asks the shell host to sign, and signing's refusal is `deny` (D-092).
+  expect(hostOf(world).answers.get(windowId)).toBe('deny');
+});

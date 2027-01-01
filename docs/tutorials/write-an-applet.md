@@ -98,9 +98,9 @@ What each part does:
 - **`window.napplet` is the whole API.** The shell injects it before your code runs; the applet loads no library. Outside a shell it is missing, which is why the script checks `napplet?.shell` first. `@napplet/sdk` wraps the same object in typed named exports if you prefer a bundler ([`@napplet/sdk`](https://www.npmjs.com/package/@napplet/sdk)).
 - **Feature detection, not assumption.** `napplet.shell.supports('relay')` is true only when the shell put `relay` on `window.napplet`, which in kernl means the user granted it. The same holds for `identity`: kernl's baseline is `shell`, `inc`, `theme`, `keys` and `storage`, so an applet is not told who is signed in until the user grants "your account". Check `supports('identity')` before you read it, and say what the grant would add.
 - **`shell.ready()`** waits for the shell's answer to the applet's `hello`, so the domains are settled before the applet reads them.
-- **Routine writes only.** A kind 1 note is routine, so kernl signs it without a prompt. If your applet updated the user's profile (kind 0) or deleted something (kind 5), kernl would show the user what changes and wait; a refusal arrives as an error that names `denied:consent`.
+- **Every write is put to the user.** A kind 1 note is routine, so kernl shows it with a preview and offers to let this window's other routine writes through for five minutes, ten minutes, an hour or a day; a profile update (kind 0) or a deletion (kind 5) is shown as what it changes and asked about every time. Nothing is signed until the user answers, and a refusal arrives as an error that names `denied:consent`.
 - **Errors are shown, not thrown away.** A publish the shell refuses fails with an error, for example `rate limit exceeded` or one starting `denied:`, and the applet prints it. A publish kernl drops for going over its budget gets no reply at all ([D-020](../decisions.md#d-020)); at one post per click this applet never gets near the budget.
-- **No frames, no Trusted Types policy of its own.** The list is built with `createElement` and `textContent`. kernl refuses to mount markup that contains an `iframe`, `object`, `embed` or other frame element, makes every attempt to create one throw `denied:nested-frame`, and reserves the Trusted Types `default` policy for that lock, so an applet must not create a frame or register a Trusted Types policy ([Applets under kernl](../concepts/applets-under-kernl.md#what-the-strict-profile-means-for-you)).
+- **No frames, no Trusted Types policy of its own.** The list is built with `createElement` and `textContent`. kernl refuses to mount markup that contains an `iframe`, `object`, `embed` or other frame element, makes every attempt to create one throw `denied:nested-frame`, and reserves the Trusted Types `default` policy for that lock, so an applet must not create a frame or register a Trusted Types policy ([Applets under kernl](../concepts/applets-under-kernl.md#what-the-guard-s-profiles-mean-for-you)).
 
 The file has no network access of its own and needs none: inline script and style are allowed, and everything else goes through the shell ([No network path](../concepts/guard.md#no-network-path)).
 
@@ -108,7 +108,7 @@ The file has no network access of its own and needs none: inline script and styl
 
 ## 2. Know the limits it will meet
 
-Under kernl's `strict` profile, which every load starts in, the limits that matter for this applet are:
+A fresh shell starts in `balanced`, but the person may pick `strict`, so build for strict's limits. Under `strict`, the limits that matter for this applet are:
 
 | What the applet does | Limit in `strict` | What happens past it |
 | --- | --- | --- |
@@ -188,17 +188,17 @@ If you build with Vite instead of writing one file by hand, `@napplet/vite-plugi
 
 ## 5. Open it in kernl
 
-Open the shell, either the hosted one at `https://kernl.run/app/` or your own from [Run the shell](./run-the-shell.md), and sign in. The offline preview (`?preview=1`) cannot open your applet: it has no network and its store lists only its own three applets. Once published, your applet appears in the live shell's store under its title and its `t` topics; give it `z` and `i` tags and other applets can hand it work ([The store and intents](../concepts/store-and-intents.md)).
+Open the shell, either the hosted one at `https://kernl.run/app/` or your own from [Run the shell](./run-the-shell.md), and sign in. The preview (`?preview=1`) cannot open your applet: it never reaches the network, and its store lists only its three sample applets. Once published, your applet appears in the live shell's store under its title and its `t` topics; give it `z` and `i` tags and other applets can hand it work ([The store and intents](../concepts/store-and-intents.md)).
 
 1. Click **Open an applet**, paste the address into the store's search, "Find an applet", and click **Look up**. kernl fetches the manifest, verifies its signature, fetches your file by hash and verifies it.
 2. The launcher shows the title, publisher and description, and, under the small caption **Optional**, switches for *your account* and *network*, both off. Click **Run** with both off first.
 3. The window shows "Allow your account to see who is signed in." and "Allow network access to see and post notes." That is your feature detection at work.
 4. Click the window's **Grants** button and turn *your account* and *network* on. The grant applies to the running window's next request, but the domains an applet was told about at start-up do not change until it starts again, so press **Reload** in the window's title bar.
-5. Now the window shows "Signed in as …", the notes appear, and **Post** works without a prompt.
+5. Now the window shows "Signed in as …", the notes appear, and **Post** publishes once the person allows it.
 
 If you published to a relay that is not in kernl's catalogue tier and the address carries no relay hint, the lookup finds nothing: add the relay under **Settings**, **Servers**, "Applet relays", and try again.
 
-**You should now see** your applet in a window titled "Hello kernl", and *Guard · strict · 0* in the bar: a well-behaved applet triggers no guard events. Click it to see the protections and, if you push the applet past a limit, the events it caused, each naming your applet.
+**You should now see** your applet in a window titled "Hello kernl", and *Guard · balanced · 0* in the bar: a well-behaved applet triggers no guard events. Click it to see the protections and, if you push the applet past a limit, the events it caused, each naming your applet.
 
 ## Where next
 

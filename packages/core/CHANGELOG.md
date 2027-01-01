@@ -1,5 +1,298 @@
 # @kernlize/core
 
+## 0.34.0
+
+### Minor Changes
+
+- b532878: Every write is put to the person before it is signed, not only a destructive one (D-092). `createSigningConsent` no longer resolves for a routine kind: it asks, and the answer is a `SignAnswer` — `'once'`, `{ leaseMs }` or `'deny'` — instead of a boolean. `{ leaseMs }` signs the write and lets that window's routine writes through for one of the lease lengths the ask offers (`facts.leaseChoicesMs`; `SIGNING_LEASE_CHOICES_MS`: 5 minutes, 10 minutes, 1 hour or 1 day, or `KernelOptions.leaseChoicesMs` / `createSigningConsent`'s `leaseChoicesMs`), a lease that is kept in memory, ends when the account changes or the window is revoked (`forget`, `forgetAll`), and never covers a destructive write. The ask's `facts.leaseChoicesMs` is present only when a timed answer is offered, a timed answer must name one of those lengths, and `ASK_REFUSALS['sign.replace']` is now `'deny'`. Breaking for hosts that draw `sign.replace`: minor on 0.x.
+
+### Patch Changes
+
+- Updated dependencies [b532878]
+  - @kernlize/kernel@0.13.0
+  - @kernlize/modules@0.8.4
+  - @kernlize/preset@0.7.3
+
+## 0.33.0
+
+### Minor Changes
+
+- de25fae: Upgrade to `@kehto/shell` 0.39.0. Hosts must put `KERNL_FRAME_POLICY_META` in the page head before creating any iframe and pass the attached `HTMLIFrameElement` to `mount`. `FrameLike` now names that element. Without the policy, the kernel removes the frame and refuses the mount with `denied:frame-policy`.
+
+  The applet prelude locks native WebRTC before handoff. The bridge revokes an applet that holds a child frame. Remove `dns-prefetch`, `preconnect` and `prerender` links from applets before signing them, as planning now refuses them with `denied:resource-hint`.
+
+### Patch Changes
+
+- Updated dependencies [de25fae]
+  - @kernlize/kernel@0.12.0
+  - @kernlize/modules@0.8.3
+  - @kernlize/preset@0.7.2
+
+## 0.32.3
+
+### Patch Changes
+
+- Updated dependencies [e799623]
+  - @kernlize/kernel@0.11.0
+  - @kernlize/modules@0.8.2
+  - @kernlize/preset@0.7.1
+
+## 0.32.2
+
+### Patch Changes
+
+- 145ba02: Move to `@kehto/shell` 0.37.1, `@kehto/runtime` 0.32, `@kehto/services` 0.36.1 and `@kehto/firewall` 0.11.1. An applet whose framework registers a Trusted Types policy of its own, as Svelte 5 does at load, no longer throws under the frame lock and mounts; frame markup returned through such a policy is still refused. The `@napplet/core` and `@napplet/nap` windows are unchanged.
+- Updated dependencies [145ba02]
+  - @kernlize/kernel@0.10.1
+  - @kernlize/modules@0.8.1
+
+## 0.32.1
+
+### Patch Changes
+
+- Updated dependencies [6360ca6]
+- Updated dependencies [6360ca6]
+  - @kernlize/kernel@0.10.0
+  - @kernlize/modules@0.8.0
+  - @kernlize/preset@0.7.0
+
+## 0.32.0
+
+### Minor Changes
+
+- c84bf12: The guard is the person's setting (D-086). A fresh shell starts in `balanced`; the person can pick any profile the host offers, or `off`, and the choice is remembered under `kernl:guard:v1`. While off, nothing is counted, held or quarantined; the sandbox, frame locks, verified code, firewall and consent stay on.
+
+  Hosts define the profiles: `GuardProfileDefinition`, `DEFAULT_GUARD_PROFILES`, `scaleGuardLimits` and `defineGuardProfiles` let a host override kernl's three or offer four or five of its own, and `KernelOptions.guard.initial` picks where a fresh shell starts. `guard: false` builds a shell with no guard, and `kernl.guard` is then `null`.
+
+  Breaking: `GuardProfile` is a string; `KernelOptions.guard.profile` is `initial`; `GuardFacade.config` is `null` while off and the facade gains `profiles`, `initial` and `setting`; `Kernel.guard` is nullable; `GuardPipeline.setProfile` and `profile$` are replaced by `setConfig(config | null)`; `onQuarantine` receives the config whose limit was crossed; `describeMitigations` takes `null` for off and each description has a `scope`.
+
+- 35aaaa8: Move to `@kehto/runtime` 0.31, `@kehto/services` 0.36, `@kehto/shell` 0.36, `@kehto/firewall` 0.11 and `@kehto/nip` 0.8.1, on `@napplet/core` and `@napplet/nap` 0.45. Core, kernel and modules now need `@napplet/core` 0.45; the other packages accept up to 0.45.
+
+  Breaking: `FirewallDecision.byRule` and `FirewallRules.allows` are removed. A rule no longer writes an answer, so `firewall.decisions()` lists only answers the person gave. Changing a rule ends the work admitted under the old rules through kehto's `rulesChanged()`. An applet keeps running while it keeps its interfaces, and its next request is decided under the new rules.
+
+  A relay or Outbox publish the person refuses is answered with `ok: false` and a reason, never left silent. INC peers are the endpoint ids the runtime assigns, not manifest `d` tags.
+
+### Patch Changes
+
+- Updated dependencies [c84bf12]
+- Updated dependencies [35aaaa8]
+  - @kernlize/kernel@0.9.0
+  - @kernlize/preset@0.6.0
+  - @kernlize/modules@0.7.0
+  - @kernlize/messaging@0.4.2
+
+## 0.31.0
+
+### Minor Changes
+
+- ef992f7: Open a named applet address from NAP-LINK inside the shell. The kernel refuses any `nostr:` link that names no named applet before the firewall asks, then puts the address to the person as `link.open-applet`; the host resolves and reviews the verified target before mounting it. A link's relay hints are cut to secure public relays and named in the lookup prompt. `KernlHost.openAppletLink` is gone and `createKernlServices` takes the ask channel and the source applet. The installed artifact hash is retained so a new version is not mistaken for one already reviewed.
+
+### Patch Changes
+
+- Updated dependencies [ef992f7]
+  - @kernlize/kernel@0.8.0
+  - @kernlize/modules@0.6.1
+  - @kernlize/preset@0.5.1
+
+## 0.30.9
+
+### Patch Changes
+
+- Updated dependencies [fd463ac]
+  - @kernlize/kernel@0.7.0
+  - @kernlize/modules@0.6.0
+  - @kernlize/preset@0.5.0
+
+## 0.30.8
+
+### Patch Changes
+
+- Updated dependencies [1227166]
+- Updated dependencies [f585c26]
+  - @kernlize/modules@0.5.1
+  - @kernlize/kernel@0.6.0
+  - @kernlize/preset@0.4.2
+
+## 0.30.7
+
+### Patch Changes
+
+- Updated dependencies [2ced0dd]
+- Updated dependencies [5d29815]
+- Updated dependencies [7b6e772]
+  - @kernlize/modules@0.5.0
+  - @kernlize/kernel@0.5.0
+  - @kernlize/preset@0.4.1
+
+## 0.30.6
+
+### Patch Changes
+
+- Updated dependencies [bb8c960]
+  - @kernlize/modules@0.4.0
+  - @kernlize/preset@0.4.0
+
+## 0.30.5
+
+### Patch Changes
+
+- Updated dependencies [8519df0]
+  - @kernlize/kernel@0.4.0
+  - @kernlize/modules@0.3.2
+  - @kernlize/preset@0.3.2
+
+## 0.30.4
+
+### Patch Changes
+
+- Updated dependencies [d02cd45]
+  - @kernlize/kernel@0.3.0
+  - @kernlize/modules@0.3.1
+  - @kernlize/preset@0.3.1
+
+## 0.30.3
+
+### Patch Changes
+
+- Updated dependencies [6ad75bd]
+- Updated dependencies [6ad75bd]
+- Updated dependencies [6ad75bd]
+- Updated dependencies [6ad75bd]
+- Updated dependencies
+- Updated dependencies [8e5de10]
+- Updated dependencies [6ad75bd]
+- Updated dependencies [6ad75bd]
+  - @kernlize/modules@0.3.0
+  - @kernlize/preset@0.3.0
+  - @kernlize/kernel@0.2.0
+
+## 0.30.2
+
+### Patch Changes
+
+- Updated dependencies [5fc68c0]
+  - @kernlize/modules@0.2.0
+  - @kernlize/preset@0.2.1
+
+## 0.30.1
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies [60c4e73]
+  - @kernlize/preset@0.2.0
+
+## 0.30.0
+
+### Minor Changes
+
+- c6402c7: `@kernlize/core` is deprecated (D-068). `createKernl`, `kernlModules` and the `Kernl` types move into `@kernlize/preset`, which is now public, and core re-exports the kernel, the modules and the preset, so every name it exported is still there. Import from `@kernlize/kernel`, `@kernlize/modules` and `@kernlize/preset` instead; core goes one minor from now.
+
+## 0.29.3
+
+### Patch Changes
+
+- 8ddbc32: kernl's modules move into their own package, `@kernlize/modules` (D-068), and `@kernlize/core` re-exports it, so every name core exported is still there. `@kernlize/core/wm`, `@kernlize/core/cache`, `@kernlize/core/messaging/ratchet` and `@kernlize/core/messaging/groups` re-export the modules' entries of the same names.
+
+## 0.29.2
+
+### Patch Changes
+
+- 7bf6b0b: Replay cached public tree events on approved Outbox subscriptions before opening the live relay read. One-shot Outbox queries merge cached events into the normal relay response. The cache module enables this without changes to applets or the Outbox API.
+- Updated dependencies [7bf6b0b]
+  - @kernlize/kernel@0.1.1
+
+## 0.29.1
+
+### Patch Changes
+
+- 215c376: The kernel moves into its own package, `@kernlize/kernel` (D-068), and `@kernlize/core` re-exports it, so every name core exported is still there. `@kernlize/core/crypto`, `@kernlize/core/seal` and `@kernlize/core/asks` re-export the kernel's entries of the same names. `asFilters` and `bindingMethod` are now exported too.
+
+## 0.29.0
+
+### Minor Changes
+
+- 9478570: `Kernel` is now the kernel's own interface, and `Kernl` is `Kernel & KernlMembers`, where `KernlMembers` lists the members kernl's own modules provide and `ModuleMembers` is its keys. `Kernl` is a type alias now, not an interface, so it can no longer be extended with `interface … extends Kernl` merging; extend `Kernel` or intersect instead. `KernlOptions` is likewise `KernelBaseOptions & KernlModuleOptions & { modules? }`: `KernelBaseOptions` holds what the kernel takes, `KernlModuleOptions` what only kernl's own modules read (`KernlModuleOptionKeys` is its keys), and `KernelOptions` is `KernelBaseOptions` with `modules` required.
+
+## 0.28.0
+
+### Minor Changes
+
+- cbc86fd: Groundwork for the package split (#75); every public name keeps its export.
+
+  - The ask facts (`DownloadQuestion`, `DownloadQuestionLine`, `UploadDetails`) live with the ask contract.
+  - The domain binding types, `supportsDomainBindings` and the new `bindingMethod` live with the applet lifecycle.
+  - The guard's key handling lives in the guard, and `ShortcutKey` with the host contract.
+  - `createKernlServices` no longer builds a `keys` service; the keys module answers `keys`. `KernlServiceDeps` loses `keys`, its `shortcuts` is now only `{ isFocused }`, and `KernlServices` loses `keys`.
+  - `createKernlServices` no longer wires `cvm`; the multiplayer module answers it. `KernlServiceDeps` loses `remoteTools` and `identities`.
+
+## 0.27.0
+
+### Minor Changes
+
+- 87dfd5b: `@kernlize/core/asks` is a new entry: `ASK_KINDS`, `ASK_REFUSALS`, `createAskChannel`, `toAskChannel` and the ask types, without the network stack, so a UI's ask queues load before the core.
+- f2996c2: `@kernlize/core/seal` is a new entry: the message seal (`MESSAGES_DOMAIN`, `MESSAGE_COMPANION_DOMAINS`, `sealsApplet`, `domainsInForce`, `withheldDomains`, `capabilitiesInForce`) and the domain capabilities (`BASELINE_DOMAINS`, `DOMAIN_CAPABILITIES`, `capabilitiesForDomain`, `capabilitiesForDomains`), without the network stack. `@kernlize/ui-model` reads the seal through it, so a host that draws the grants list bundles no third-party code.
+
+## 0.26.0
+
+### Minor Changes
+
+- e8c9ce0: Typed asks (D-067). `KernlHost.asks` takes one renderer per kind of question the kernel puts to the person: `sign.replace`, `upload.file`, `download.add`, `connection.direct`, `firewall.approve`, `intent.choose-handler`, `messaging.choose-reply` and `settings.present`. Each `Ask` carries its facts and kernl's own words (`defaultText`). A kind nobody draws, a renderer that fails, and an answer for a window that has closed or runs another applet get the kind's refusal, never an allow; only the firewall's question is timed out. `presentConsent`, `presentApproval`, `chooseHandler`, `chooseReply` and `presentSettings` still draw the kinds they used to and are deprecated; `presentConsent` is now optional. `createAskChannel`, `toAskChannel`, `ASK_KINDS` and `ASK_REFUSALS` are exported. Breaking for module authors: `KernelContext.ask(summary)` is now `ask(ask)`, for the kinds a module lists in `KernlModule.asks`, and rejects `invalid:ask-undeclared:<kind>` otherwise; `KernelContext.host` loses the prompt callbacks, and `canAsk(kind)` is new. `createSigningConsent`, `createConsentHandler`, `askUploadConsent` (which gains `windowId`) and `createFirewallPermissions` (which gains `asks`) take a host or an ask channel. `createKernlDownloads` takes `ask`, and `createKernlIntents` takes `choose`. `createDirectConnectionsService`'s `ask` receives the ask. `settingsModule()` without a form draws through the host's `settings.present` renderer, and `createKernl` no longer forwards `presentSettings` itself.
+
+## 0.25.0
+
+### Minor Changes
+
+- c4e6666: Messaging is a module, `messagingModule({ providers })`, in `kernlModules()`, exposed as `kernl.messaging`, over `privateDm()`, `legacyDm()`, `ratchet()` and `groups()`; without it `dm` is not offered. Each provider takes its own `backend`, which replaces `KernlOptions.messagingBackends` (removed). A registry the host built goes in as `messagingModule({ registry })`, or still as `KernlOptions.messaging` when the host names no modules, and is left open when the shell closes. `createKernel` composes the kernel with the named modules only, and `@kernlize/core/kernel` exports everything but kernl's own module list, so a host that lists only `privateDm()` bundles neither the ratchet nor the group library; `ratchet()` and `groups()` are also on `@kernlize/core/messaging/ratchet` and `@kernlize/core/messaging/groups` (D-066). `dm` leaves `KERNEL_DOMAINS`; `ModuleMembers` gains `messaging`; `KernelContext.host` gains `chooseReply`, and `KernelContext.signer()` returns the active account, which queues requests. `createKernlServices` no longer registers `dm` or `common`: `KernlServiceDeps` loses `messaging`, `profiles`, `people` and `common`, and `KernlServices` loses `dm`. `createProviderMessaging` builds a registry over the providers given.
+- 353de2f: Remote tools and direct connections are a module, `multiplayerModule({ remoteTools, directConnections })`, in `kernlModules()`, exposed as `kernl.multiplayer`. Without it `cvm` and `webrtc` are not offered. `KernelContext` gains `holds(windowId, domain)`. `createKernlServices` no longer wires `webrtc` or reads the person's multiplayer settings, and `KernlServiceDeps` loses `directConnections` and `multiplayer`; `remoteTools: null` leaves `cvm` to the module. `DirectConnectionsDeps` is removed.
+
+## 0.24.0
+
+### Minor Changes
+
+- 4c89c22: The download programs and the `torrent`, `nzb` and `soulseek` domains are a module, `downloadsModule(options)`, in `kernlModules({ downloads })`, exposed as `kernl.downloads`. It requires the bridges module and signs in through `KernelContext.secrets`, the kernel's secrets provider. `ModuleInstance.rendersBindings` lets a module say the host's own prelude renders its bindings.
+
+## 0.23.0
+
+### Minor Changes
+
+- 52bf0eb: The bridges are a module, `bridgesModule({ registry, torrent })`, in `kernlModules({ bridges, torrent })`, exposed as `kernl.bridges`. The kernel's `resource` service and downloads resolve through it; without it `resource` is not offered. `KernlOptions.bridges` and `KernlOptions.torrent` still reach it when a host names no modules. `KernlServiceDeps.bridges` is optional.
+- 136b5a9: Applets handing work to each other, the `intent` domain, are a module, `intentsModule()`, in `kernlModules({ intentRetry })`, exposed as `kernl.intents`. Without it `intent` is not offered and `kernl.install` refuses with `unavailable:intents`. `Intents` gains `record(summary)`. `KernelContext` gains `applets()` and `host`. `KernlIntentDeps` takes the signed-in `identity` instead of the account manager.
+- cfdfbf7: Applets' keyboard shortcuts, the `keys` domain, are a module, `keysModule(settings)`, in `kernlModules({ shortcuts })`. Without it `keys` is not offered and leaves the baseline every applet starts with. `KernelContext` gains `isFocused(windowId)`. `KernlServiceDeps.keys: null` leaves the domain to the module, and `KernlServices.keys` may be undefined.
+
+## 0.22.0
+
+### Minor Changes
+
+- 4b80aa7: The applet store's catalogue is a module, `catalogModule()`, in `kernlModules()`, exposed as `kernl.catalog`. Without it the shell has no store; an applet still opens from its address.
+- d085002: Applets' settings, the `config` domain, are a module, `settingsModule(present)`, in `kernlModules({ presentSettings })`. With no module list, `createKernl` hands it the host's `presentSettings`; a host that names its modules passes the form itself. Without a form, or without the module, `config` is not offered.
+
+## 0.21.0
+
+### Minor Changes
+
+- 294c656: The file servers and the `upload` domain are a module, `filesModule()`, in `kernlModules()`, exposed as `kernl.files`. Without it `upload` is not offered. `KernelContext` gains `ask(summary)`, a question put to the person through the host's consent prompt. `KernlNetwork` holds only the replaceable loader, and `KernlNetworkParts` has no `destroyed$`.
+
+## 0.20.0
+
+### Minor Changes
+
+- 7ea0322: The mailboxes are a module, `mailboxesModule()`, in `kernlModules()`. It sets the `outbox` tier from the identity's relay list and signs its save with the active signer; without it the `outbox` tier stays as set. `KernelContext` gains `signer()`, for writes the host starts for the person (D-065), and `find(id)`. `KernlNetwork` has no `mailboxes`, and `KernlNetworkParts` no `directory`.
+
+## 0.19.0
+
+### Minor Changes
+
+- 4c3b0d3: The theme module publishes a change to the applets that are open. `themeModule` now returns an api, `ThemeApi` (`kernl.theme.publish(theme)`): it sends `theme.changed` to every applet holding `theme:read` and answers the next `theme.get` with the same palette, so a shell that follows the person's colour scheme keeps the applets matching it (D-064).
+
+## 0.18.0
+
+### Minor Changes
+
+- 7cdcbad: The event cache is a module, `cacheModule(open)`, in `kernlModules({ eventCache })`; `KernlOptions.eventCache` still reaches it when a host names no modules. Without the module the shell keeps events in memory only. `createKernlNetwork` takes only its parts, with an optional `cacheRequest`, and `KernlNetwork` has no `eventCache`.
+- fdee100: The relay directory is a module, `directoryModule()`, in `kernlModules()`. A host that names its own modules gets `Kernel & ModuleApis<M>`: `kernl.directory` is there only when the directory module is loaded. Without it, an account with no relay list is offered the well-known servers. `createKernlNetwork` no longer builds the directory; it takes a `directory` accessor for the mailboxes' suggestions instead, and `KernlNetwork` has no `directory`.
+- 82ede62: Profiles and people are modules, `profilesModule()` and `peopleModule()`, in `kernlModules()` before the social module, which requires them. Without the profiles module the session is labelled by the start of its key; without the people module an applet's recipients are taken as hex keys only. `KernelContext` gains `replaceableLoader`; `KERNEL_PARTS` and `checkModules`' second parameter are gone, and `KernlNetwork` has no `profiles` or `people`.
+
 ## 0.17.0
 
 ### Minor Changes
