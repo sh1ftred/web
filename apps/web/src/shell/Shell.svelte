@@ -39,7 +39,7 @@
   import SignIn from './SignIn.svelte';
   import { loadSigner } from './signers';
   import { WindowStore } from './window-store.svelte';
-  import { createShellWindowManager, nextListedWindow } from './windows';
+  import { createShellWindowManager, nextListedWindow, padWindowAnchor } from './windows';
   import { activateFocused, stepFocus, type PadFocusScope, type PadFocusTarget } from './pad-focus';
   import { runPadCommand, type PadCommandTargets } from './pad-commands';
   import type { ShellPadCommand, ShellPadMode } from '@kernlize/modules/gamepad';
@@ -260,7 +260,8 @@
   }
 
   function stepShellWindow(step: 1 | -1): void {
-    const id = nextListedWindow(windows.listed, windows.focusedId, step);
+    // The chord blurred the applet, so a step starts from that window rather than the head of the list.
+    const id = nextListedWindow(windows.listed, padWindowAnchor(windows.focusedId, lastApplet), step);
     if (id) windows.focus(id);
   }
 

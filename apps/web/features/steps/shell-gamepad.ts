@@ -5,7 +5,7 @@ import { createShellPadReader, maskShellControls, type ShellPadCommand, type She
 import { runPadCommand, type PadCommandTargets } from '../../src/shell/pad-commands.ts';
 import { activateFocused, stepFocus, type PadFocusScope, type PadFocusTarget } from '../../src/shell/pad-focus.ts';
 import { createPadPump } from '../../src/shell/pad-pump.ts';
-import { nextListedWindow } from '../../src/shell/windows.ts';
+import { nextListedWindow, padWindowAnchor } from '../../src/shell/windows.ts';
 
 /** The standard-mapping buttons a scenario can name, as the Gamepad API orders them. */
 const BUTTONS: Readonly<Record<string, number>> = { A: 0, B: 1, LB: 4, RB: 5, Select: 8, Start: 9, up: 12, down: 13, left: 14, right: 15, Guide: 16 };
@@ -71,6 +71,7 @@ interface PadScratch {
   activated: boolean;
   listed: { id: string }[];
   focusedWindow: string | null;
+  lastApplet?: string;
   pump?: PumpScratch;
 }
 
@@ -323,14 +324,18 @@ Given('the window {string} holds focus', (world: PadWorld, id: string) => {
   scratch(world).focusedWindow = id;
 });
 
+Given('the last applet was {string}', (world: PadWorld, id: string) => {
+  scratch(world).lastApplet = id;
+});
+
 When('the shell steps to the next window', (world: PadWorld) => {
   const pad = scratch(world);
-  pad.focusedWindow = nextListedWindow(pad.listed, pad.focusedWindow, 1) ?? null;
+  pad.focusedWindow = nextListedWindow(pad.listed, padWindowAnchor(pad.focusedWindow, pad.lastApplet), 1) ?? null;
 });
 
 When('the shell steps to the previous window', (world: PadWorld) => {
   const pad = scratch(world);
-  pad.focusedWindow = nextListedWindow(pad.listed, pad.focusedWindow, -1) ?? null;
+  pad.focusedWindow = nextListedWindow(pad.listed, padWindowAnchor(pad.focusedWindow, pad.lastApplet), -1) ?? null;
 });
 
 Then('the shell focuses {string}', (world: PadWorld, id: string) => {

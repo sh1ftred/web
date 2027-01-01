@@ -29,6 +29,24 @@ export function nextListedWindow(listed: readonly { readonly id: string }[], foc
   return listed[index]!.id;
 }
 
+/**
+ * Where a pad's window step starts from (D-093): the focused window when the shell has one,
+ * and otherwise the applet window the person last worked in — the one the chord blurred on
+ * the way to shell navigation, so stepping starts from where they were rather than from the
+ * head of the bar's list.
+ *
+ * @param focusedId - The window that holds focus now, or `null` when none does.
+ * @param lastApplet - The applet window the person last worked in, if any.
+ * @returns The id to step from, or `null` when there is none.
+ * @example
+ * ```ts
+ * padWindowAnchor(null, 'notes'); // 'notes' — blurred from that applet, so the next step leaves it
+ * ```
+ */
+export function padWindowAnchor(focusedId: string | null, lastApplet: string | undefined): string | null {
+  return focusedId ?? lastApplet ?? null;
+}
+
 export const TITLE_BAR_HEIGHT = 36;
 
 /** Ids an earlier build stored under `LAYOUT_KEY`, and what each is called now. */

@@ -213,6 +213,16 @@ held together — gives the pad to the shell from an applet and back again (D-09
     When the shell steps to the previous window
     Then the shell focuses "store"
 
+  Scenario: the shoulders step on from the applet the person left, not the head of the list
+    Given the shell lists the windows "notes, chat, store"
+    And no window holds focus
+    And the last applet was "chat"
+    When the shell steps to the next window
+    Then the shell focuses "store"
+    When no window holds focus
+    When the shell steps to the previous window
+    Then the shell focuses "notes"
+
   Scenario: a shell with no windows has nothing to step to
     Given the shell lists the windows ""
     When the shell steps to the next window
