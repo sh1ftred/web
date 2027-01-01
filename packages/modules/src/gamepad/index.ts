@@ -5,3 +5,4 @@
  */
 export { gamepadModule } from '../modules/gamepad.js';
 export { createControllerService, type ControllerDeps, type ControllerSettings } from './controllers.js';
+export { createShellPadReader, maskShellControls, type ShellPadCommand, type ShellPadFrame, type ShellPadMode, type ShellPadReader } from './shell-pad.js';

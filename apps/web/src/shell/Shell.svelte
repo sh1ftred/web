@@ -39,7 +39,10 @@
   import SignIn from './SignIn.svelte';
   import { loadSigner } from './signers';
   import { WindowStore } from './window-store.svelte';
-  import { createShellWindowManager } from './windows';
+  import { createShellWindowManager, nextListedWindow } from './windows';
+  import { activateFocused, stepFocus, type PadFocusScope, type PadFocusTarget } from './pad-focus';
+  import { runPadCommand, type PadCommandTargets } from './pad-commands';
+  import type { ShellPadCommand, ShellPadMode } from '@kernlize/modules/gamepad';
 
   // The preview keeps its own state: what it tries never follows the person into the live shell, and the reverse.
   const storage = new URLSearchParams(location.search).get('preview') === '1' ? scopedStorage(pickStorage(), PREVIEW_STORAGE_PREFIX) : pickStorage();
@@ -158,6 +161,7 @@
       const onVisibility = (): void => windows.setPageVisible(document.visibilityState === 'visible');
       document.addEventListener('visibilitychange', onVisibility);
       cleanups.push(() => document.removeEventListener('visibilitychange', onVisibility));
+      cleanups.push(startPadPump());
       restoreSession(result);
       cleanups.push(() => kernl.destroy());
     }, (reason: unknown) => {
@@ -195,14 +199,115 @@
     return shortcut !== undefined;
   }
 
+  /** A dialog or ask holds the keyboard while it is open (D-054). */
+  function dialogOpen(): boolean {
+    return !!(consent.current || permissions.current || picks.current || firewall.current || replies.current || settings.current || appletLinks.current || intentReviews.current || handlers.current);
+  }
+
   // A key an applet had no shortcut for comes back through the core, so these work while an applet has focus.
   // A dialog holds the keyboard while it is open, so a key an applet sends then was not typed by the person (D-054).
   shortcuts.run = (key) => {
-    if (!(consent.current || permissions.current || picks.current || firewall.current || replies.current || settings.current || appletLinks.current || intentReviews.current || handlers.current)) runShortcut(key);
+    if (!dialogOpen()) runShortcut(key);
   };
 
   function onKeydown(event: KeyboardEvent): void {
+    root?.removeAttribute('data-pad-input');
     if (runShortcut(event)) event.preventDefault();
+  }
+
+  /** An applet window holds the person's attention; when none does, the shell itself does (D-093). */
+  function appletFocused(): boolean {
+    return windows.windows.some((win) => win.id === windows.focusedId);
+  }
+
+  /** The pad belongs to the focused applet while one holds focus and no dialog is open. */
+  function padMode(): ShellPadMode {
+    return !dialogOpen() && appletFocused() ? 'applet' : 'shell';
+  }
+
+  /** The applet window the person worked in last, so the pad can give it back. */
+  let lastApplet = $state<string | undefined>(undefined);
+  $effect(() => {
+    if (appletFocused()) lastApplet = windows.focusedId ?? undefined;
+  });
+
+  function enterShell(): void {
+    windows.blur();
+    root?.focus();
+  }
+
+  function leaveShell(): void {
+    // A dialog holds the keyboard while it is open, so the pad does not hand focus to an applet behind it.
+    if (dialogOpen()) return;
+    const target = (lastApplet === undefined ? undefined : windows.get(lastApplet)) ?? windows.windows[0];
+    if (target) windows.focus(target.id);
+  }
+
+  /** A dialog keeps the shell's focus inside itself; otherwise the whole page is the scope. */
+  function padFocusScope(): PadFocusScope {
+    const active = document.activeElement;
+    const dialog = active instanceof Element ? active.closest<HTMLElement>('[role="dialog"]') : null;
+    return (dialog ?? document.body) as unknown as PadFocusScope;
+  }
+
+  function moveShellFocus(step: 1 | -1): void {
+    const active = document.activeElement instanceof HTMLElement ? (document.activeElement as unknown as PadFocusTarget) : null;
+    stepFocus(padFocusScope(), active, step);
+  }
+
+  function activateShellFocus(): void {
+    activateFocused(document.activeElement instanceof HTMLElement ? (document.activeElement as unknown as PadFocusTarget) : null);
+  }
+
+  function stepShellWindow(step: 1 | -1): void {
+    const id = nextListedWindow(windows.listed, windows.focusedId, step);
+    if (id) windows.focus(id);
+  }
+
+  const padTargets: PadCommandTargets = {
+    inShell: () => padMode() === 'shell',
+    enterShell,
+    leaveShell,
+    moveFocus: moveShellFocus,
+    activate: activateShellFocus,
+    // The shell's existing Escape and Alt+/ chords, so a pad acts exactly as the keyboard does.
+    dismiss: () => runShortcut({ key: 'Escape', code: 'Escape', altKey: false }),
+    launcher: () => runShortcut({ key: '/', code: 'Slash', altKey: true }),
+    stepWindow: stepShellWindow,
+  };
+
+  function runPad(command: ShellPadCommand): void {
+    root?.setAttribute('data-pad-input', '');
+    runPadCommand(command, padTargets);
+  }
+
+  /** Read controllers once the page has one; the pump stops with the shell. */
+  function startPadPump(): () => void {
+    if (typeof navigator.getGamepads !== 'function') return () => undefined;
+    let stop: (() => void) | undefined;
+    let stopped = false;
+    void import('./pad-pump').then(({ createPadPump }) => {
+      stop = createPadPump({
+        read: () => navigator.getGamepads(),
+        mode: padMode,
+        now: () => performance.now(),
+        schedule: (frame) => requestAnimationFrame(frame),
+        cancel: (handle) => cancelAnimationFrame(handle),
+        watch: (changed) => {
+          const types = ['gamepadconnected', 'gamepaddisconnected'];
+          for (const type of types) window.addEventListener(type, changed);
+          return () => {
+            for (const type of types) window.removeEventListener(type, changed);
+          };
+        },
+        run: runPad,
+      }).start();
+      if (stopped) stop();
+    });
+    return () => {
+      stopped = true;
+      stop?.();
+    };
   }
 
   async function signOut(): Promise<void> {
@@ -223,7 +328,7 @@
   }
 </script>
 
-<div class="shell-root" tabindex="-1" bind:this={root} onkeydown={onKeydown} data-phase={phase}>
+<div class="shell-root" tabindex="-1" bind:this={root} onkeydown={onKeydown} onpointerdown={() => root?.removeAttribute('data-pad-input')} data-phase={phase}>
   {#if phase === 'boot'}
     <p class="booting shell-muted" role="status">Starting the shell…</p>
   {:else if phase === 'failed'}
@@ -302,6 +407,12 @@
     color: var(--ink);
     overflow: hidden;
     outline: none;
+  }
+
+  /* While the last input came from a pad, the shell shows the ring a keyboard would (D-093). */
+  .shell-root[data-pad-input] :global(:focus) {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 
   .booting {

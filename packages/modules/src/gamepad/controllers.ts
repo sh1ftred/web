@@ -1,5 +1,6 @@
 import { browserGamepadOptions, createGamepadService } from '@kehto/services';
-import type { GamepadService } from '@kehto/services';
+import type { GamepadPadSample, GamepadService } from '@kehto/services';
+import { maskShellControls } from './shell-pad.js';
 /**
  * The host's settings for the `gamepad` domain.
  *
@@ -60,8 +61,11 @@ export function createControllerService(deps: ControllerDeps): GamepadService | 
   const host = deps.window ?? (typeof window === 'undefined' ? undefined : window);
   const reader = host?.navigator as { getGamepads?: () => unknown } | undefined;
   if (!host || typeof reader?.getGamepads !== 'function') return undefined;
+  const gamepads = reader.getGamepads.bind(reader) as () => readonly (GamepadPadSample | null)[];
   return createGamepadService({
     ...browserGamepadOptions(host),
+    // The shell's reserved controls (D-093) are read by the shell itself and never reach an applet.
+    readGamepads: () => maskShellControls(gamepads()),
     // kernl's own focus source, so the input owner is the window the person sees as focused
     // and never the iframe the browser happens to have as `activeElement`.
     getFocusedWindow: deps.focusedWindow,

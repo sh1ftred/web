@@ -1,5 +1,6 @@
 import './basics.ts';
 import './shell-host.ts';
+import './shell-gamepad.ts';
 import './downloads.ts';
 import './store.ts';
 import './stacks.ts';
